@@ -1,0 +1,6 @@
+SARA KHAN
+sara.khan@example.com | +1 415 555 0142
+
+Data / ML engineer with 6 years of experience.
+Skills: Python, SQL, PostgreSQL, pandas, scikit-learn, PyTorch, Airflow, GCP, Docker
+Built a churn model that cut customer loss by 12%.

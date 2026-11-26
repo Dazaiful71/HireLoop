@@ -1,0 +1,10 @@
+ANANYA IYER
+ananya.iyer@example.com | +91 99887 66554 | Pune
+
+Backend engineer with 4 years of professional experience building APIs for fintech products.
+
+Skills: Python, FastAPI, Django, PostgreSQL, Redis, Docker, Kubernetes, AWS, Git
+
+Experience
+- Built payment reconciliation services handling 2M transactions/day
+- Moved a monolith to containerized services on Kubernetes

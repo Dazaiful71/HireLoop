@@ -1,0 +1,10 @@
+.env
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.db
+uploads/
+node_modules/
+dist/
+.DS_Store

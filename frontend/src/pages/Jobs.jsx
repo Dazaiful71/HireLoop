@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { api } from "../api";
+import { useAuth } from "../App";
+
+export default function Jobs() {
+  const { user } = useAuth();
+  const [jobs, setJobs] = useState([]);
+  const [showForm, setShowForm] = useState(false);
+  const [form, setForm] = useState({ title: "", department: "", location: "", skills: "" });
+  const [error, setError] = useState("");
+
+  const load = () => api.jobs().then(setJobs).catch((e) => setError(e.message));
+  useEffect(() => {
+    load();
+  }, []);
+
+  const create = async (e) => {
+    e.preventDefault();
+    setError("");
+    try {
+      await api.createJob({
+        title: form.title,
+        department: form.department,
+        location: form.location,
+        required_skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
+      });
+      setForm({ title: "", department: "", location: "", skills: "" });
+      setShowForm(false);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const canEdit = user.role !== "interviewer";
+
+  return (
+    <section>
+      <div className="page-head">
+        <h1>Open roles</h1>
+        {canEdit && <button onClick={() => setShowForm(!showForm)}>{showForm ? "Cancel" : "+ New job"}</button>}
+      </div>
+
+      {showForm && (
+        <form className="card form-grid" onSubmit={create}>
+          <label>
+            Title
+            <input value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} required />
+          </label>
+          <label>
+            Department
+            <input value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })} />
+          </label>
+          <label>
+            Location
+            <input value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+          </label>
+          <label className="wide">
+            Required skills <small>(comma separated, used for the match score)</small>
+            <input
+              value={form.skills}
+              placeholder="python, fastapi, postgresql"
+              onChange={(e) => setForm({ ...form, skills: e.target.value })}
+            />
+          </label>
+          <button className="wide">Create job</button>
+        </form>
+      )}
+
+      {error && <div className="error">{error}</div>}
+      {jobs.length === 0 && !showForm && <div className="empty">No jobs yet. Create one to start hiring.</div>}
+
+      <div className="job-grid">
+        {jobs.map((j) => (
+          <Link key={j.id} to={`/jobs/${j.id}`} className={`card job-card ${j.status}`}>
+            <div className="job-title">{j.title}</div>
+            <div className="muted">{[j.department, j.location].filter(Boolean).join(" · ") || "—"}</div>
+            <div className="chips">
+              {j.required_skills.map((s) => (
+                <span key={s} className="chip">
+                  {s}
+                </span>
+              ))}
+            </div>
+            <div className="job-foot">
+              <span>{j.candidate_count} candidates</span>
+              <span className={`status ${j.status}`}>{j.status}</span>
+            </div>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
