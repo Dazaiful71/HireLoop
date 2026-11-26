@@ -1,0 +1,187 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useParams } from "react-router-dom";
+import { api } from "../api";
+import { useAuth } from "../App";
+import { useBoardSocket } from "../useBoardSocket";
+import CandidatePanel from "../components/CandidatePanel";
+
+export const STAGES = ["applied", "screening", "interview", "offer", "hired", "rejected"];
+
+export default function Board() {
+  const { jobId } = useParams();
+  const { user } = useAuth();
+  const [job, setJob] = useState(null);
+  const [candidates, setCandidates] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [toast, setToast] = useState("");
+  const [uploading, setUploading] = useState(0);
+  const [error, setError] = useState("");
+  const fileInput = useRef();
+  const canEdit = user.role !== "interviewer";
+
+  useEffect(() => {
+    api.job(jobId).then(setJob).catch((e) => setError(e.message));
+    api.candidates(jobId).then(setCandidates).catch((e) => setError(e.message));
+  }, [jobId]);
+
+  const flash = (msg) => {
+    setToast(msg);
+    setTimeout(() => setToast(""), 3000);
+  };
+
+  const upsert = (c) =>
+    setCandidates((list) => {
+      const i = list.findIndex((x) => x.id === c.id);
+      if (i === -1) return [c, ...list];
+      const copy = [...list];
+      copy[i] = c;
+      return copy;
+    });
+
+  const onEvent = useCallback(
+    (event) => {
+      if (event.candidate) upsert(event.candidate);
+      if (event.type === "candidate_deleted") setCandidates((l) => l.filter((c) => c.id !== event.candidate_id));
+      if (event.by && event.by !== user.name) {
+        const name = event.candidate?.name || "a candidate";
+        const text = {
+          candidate_added: `${event.by} added ${name}`,
+          candidate_moved: `${event.by} moved ${name} to ${event.candidate?.stage}`,
+          candidate_updated: `${event.by} edited ${name}`,
+          feedback_added: `${event.by} left feedback`,
+          candidate_deleted: `${event.by} removed a candidate`,
+        }[event.type];
+        if (text) flash(text);
+      }
+    },
+    [user.name],
+  );
+  const { status, viewers } = useBoardSocket(jobId, onEvent);
+
+  const uploadFiles = async (files) => {
+    setError("");
+    for (const file of files) {
+      setUploading((n) => n + 1);
+      try {
+        upsert(await api.uploadResume(jobId, file));
+      } catch (err) {
+        setError(`${file.name}: ${err.message}`);
+      } finally {
+        setUploading((n) => n - 1);
+      }
+    }
+  };
+
+  const move = async (candidate, stage) => {
+    if (candidate.stage === stage) return;
+    const previous = candidate.stage;
+    upsert({ ...candidate, stage }); // optimistic: card moves instantly
+    try {
+      upsert(await api.moveStage(candidate.id, stage));
+    } catch (err) {
+      upsert({ ...candidate, stage: previous }); // put it back if the server said no
+      setError(err.message);
+    }
+  };
+
+  if (!job) return <div className="muted">{error || "Loading…"}</div>;
+
+  return (
+    <section>
+      <div className="page-head">
+        <div>
+          <h1>{job.title}</h1>
+          <div className="muted">
+            {[job.department, job.location].filter(Boolean).join(" · ")}
+            <span className={`live ${status}`}>
+              ● {status === "live" ? `Live · ${viewers} viewing` : status}
+            </span>
+          </div>
+        </div>
+        {canEdit && job.status === "open" && (
+          <div>
+            <input
+              ref={fileInput}
+              type="file"
+              multiple
+              accept=".pdf,.png,.jpg,.jpeg,.txt"
+              hidden
+              onChange={(e) => {
+                uploadFiles([...e.target.files]);
+                e.target.value = "";
+              }}
+            />
+            <button onClick={() => fileInput.current.click()} disabled={uploading > 0}>
+              {uploading ? `Parsing ${uploading}…` : "Upload resumes"}
+            </button>
+          </div>
+        )}
+      </div>
+
+      {error && <div className="error">{error}</div>}
+
+      <div className="board">
+        {STAGES.map((stage) => {
+          const items = candidates.filter((c) => c.stage === stage);
+          return (
+            <div
+              key={stage}
+              className={`column ${stage}`}
+              onDragOver={(e) => canEdit && e.preventDefault()}
+              onDrop={(e) => {
+                const id = Number(e.dataTransfer.getData("text/plain"));
+                const cand = candidates.find((c) => c.id === id);
+                if (cand) move(cand, stage);
+              }}
+            >
+              <div className="column-head">
+                {stage} <span>{items.length}</span>
+              </div>
+              {items.map((c) => (
+                <div
+                  key={c.id}
+                  className="card cand-card"
+                  draggable={canEdit}
+                  onDragStart={(e) => e.dataTransfer.setData("text/plain", String(c.id))}
+                  onClick={() => setSelected(c.id)}
+                >
+                  <div className="cand-top">
+                    <strong>{c.name}</strong>
+                    <span className={`score s${Math.floor(c.match_score / 34)}`}>{c.match_score}%</span>
+                  </div>
+                  <div className="muted small">{c.email || "no email found"}</div>
+                  <div className="chips">
+                    {c.skills.slice(0, 4).map((s) => (
+                      <span key={s} className="chip">
+                        {s}
+                      </span>
+                    ))}
+                    {c.skills.length > 4 && <span className="chip">+{c.skills.length - 4}</span>}
+                  </div>
+                </div>
+              ))}
+              {items.length === 0 && <div className="drop-hint">Drop here</div>}
+            </div>
+          );
+        })}
+      </div>
+
+      {selected && (
+        <CandidatePanel
+          id={selected}
+          job={job}
+          canEdit={canEdit}
+          isAdmin={user.role === "admin"}
+          onClose={() => setSelected(null)}
+          onChange={upsert}
+          onDeleted={(id) => {
+            setCandidates((l) => l.filter((c) => c.id !== id));
+            setSelected(null);
+          }}
+          onMove={move}
+        />
+      )}
+      {toast && <div className="toast">{toast}</div>}
+    </section>
+  );
+}

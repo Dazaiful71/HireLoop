@@ -1,0 +1,58 @@
+from fastapi import APIRouter, Depends, HTTPException
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from ..db import get_db
+from ..models import Candidate, Job, User
+from ..schemas import JobCreate, JobOut
+from ..security import get_current_user, require_role
+
+router = APIRouter(prefix="/api/jobs", tags=["jobs"])
+
+
+def _to_out(job: Job, count: int) -> JobOut:
+    out = JobOut.model_validate(job)
+    out.candidate_count = count
+    return out
+
+
+@router.get("", response_model=list[JobOut])
+def list_jobs(db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    counts = dict(db.execute(select(Candidate.job_id, func.count(Candidate.id)).group_by(Candidate.job_id)).all())
+    jobs = db.scalars(select(Job).order_by(Job.created_at.desc())).all()
+    return [_to_out(j, counts.get(j.id, 0)) for j in jobs]
+
+
+@router.post("", response_model=JobOut, status_code=201)
+def create_job(data: JobCreate, db: Session = Depends(get_db), user: User = Depends(require_role("admin", "recruiter"))):
+    job = Job(
+        title=data.title,
+        department=data.department,
+        location=data.location,
+        required_skills=[s.strip().lower() for s in data.required_skills if s.strip()],
+        created_by=user.id,
+    )
+    db.add(job)
+    db.commit()
+    db.refresh(job)
+    return _to_out(job, 0)
+
+
+@router.get("/{job_id}", response_model=JobOut)
+def get_job(job_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    count = db.scalar(select(func.count(Candidate.id)).where(Candidate.job_id == job_id)) or 0
+    return _to_out(job, count)
+
+
+@router.post("/{job_id}/close", response_model=JobOut)
+def close_job(job_id: int, db: Session = Depends(get_db), _: User = Depends(require_role("admin", "recruiter"))):
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    job.status = "closed"
+    db.commit()
+    count = db.scalar(select(func.count(Candidate.id)).where(Candidate.job_id == job_id)) or 0
+    return _to_out(job, count)
