@@ -6,6 +6,9 @@ A lightweight recruitment pipeline for small teams. Drop in resumes, get structu
 profiles automatically, and move people through a hiring board that updates live for everyone
 on the team.
 
+**Product spec:** the problem, users, user journeys, requirements with acceptance criteria,
+success metrics and competitor comparison are in [docs/PRD.md](docs/PRD.md).
+
 ## Features
 
 - **Automatic resume parsing.** Upload PDFs, photos (OCR via Tesseract) or text files. An LLM
