@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import Candidate, Job, User
+from ..parsing import canonical_skills
 from ..schemas import JobCreate, JobOut
 from ..security import get_current_user, require_role
 
@@ -29,7 +30,7 @@ def create_job(data: JobCreate, db: Session = Depends(get_db), user: User = Depe
         title=data.title,
         department=data.department,
         location=data.location,
-        required_skills=[s.strip().lower() for s in data.required_skills if s.strip()],
+        required_skills=canonical_skills(data.required_skills),
         created_by=user.id,
     )
     db.add(job)

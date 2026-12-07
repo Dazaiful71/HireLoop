@@ -1,19 +1,23 @@
 import { useEffect, useState } from "react";
-import { api } from "../api";
+import { api, openResume } from "../api";
 
 const STAGES = ["applied", "screening", "interview", "offer", "hired", "rejected"];
 
-export default function CandidatePanel({ id, job, canEdit, isAdmin, onClose, onChange, onDeleted, onMove }) {
+export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onClose, onChange, onDeleted, onMove }) {
   const [cand, setCand] = useState(null);
   const [edit, setEdit] = useState(null);
   const [fb, setFb] = useState({ rating: 4, comment: "" });
   const [error, setError] = useState("");
   const [showText, setShowText] = useState(false);
+  const [team, setTeam] = useState([]);
 
   const load = () => api.candidate(id).then(setCand).catch((e) => setError(e.message));
   useEffect(() => {
     load();
-  }, [id]);
+  }, [id, version]);
+  useEffect(() => {
+    if (canEdit) api.team().then(setTeam).catch(() => {});
+  }, [canEdit]);
 
   if (!cand) return <aside className="panel">{error || "Loading…"}</aside>;
 
@@ -42,6 +46,19 @@ export default function CandidatePanel({ id, job, canEdit, isAdmin, onClose, onC
       setError(err.message);
     }
   };
+
+  const toggleInterviewer = async (userId) => {
+    const current = cand.interviewers.map((u) => u.id);
+    const next = current.includes(userId) ? current.filter((x) => x !== userId) : [...current, userId];
+    try {
+      onChange(await api.assignInterviewers(id, next));
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const viewResume = () => openResume(id).catch((err) => setError(err.message));
 
   const remove = async () => {
     if (!window.confirm(`Delete ${cand.name}? This cannot be undone.`)) return;
@@ -115,6 +132,14 @@ export default function CandidatePanel({ id, job, canEdit, isAdmin, onClose, onC
             ))}
           </div>
           {missing.length > 0 && <div className="muted small">Missing: {missing.join(", ")}</div>}
+          {cand.stage === "rejected" && cand.rejection_reason && (
+            <div className="muted small">Rejected: {cand.rejection_reason}</div>
+          )}
+          {cand.has_resume_file && (
+            <button className="ghost small" onClick={viewResume}>
+              Open original resume
+            </button>
+          )}
 
           {canEdit && (
             <div className="row">
@@ -149,6 +174,26 @@ export default function CandidatePanel({ id, job, canEdit, isAdmin, onClose, onC
 
       {error && <div className="error">{error}</div>}
 
+      <h3>Interviewers</h3>
+      {canEdit && team.length > 0 ? (
+        <div className="interviewer-picks">
+          {team.map((u) => (
+            <label key={u.id}>
+              <input
+                type="checkbox"
+                checked={cand.interviewers.some((i) => i.id === u.id)}
+                onChange={() => toggleInterviewer(u.id)}
+              />
+              {u.name}
+            </label>
+          ))}
+        </div>
+      ) : (
+        <div className="muted small">
+          {cand.interviewers.length ? cand.interviewers.map((u) => u.name).join(", ") : "Nobody assigned yet."}
+        </div>
+      )}
+
       <h3>Feedback</h3>
       <form className="feedback-form" onSubmit={sendFeedback}>
         <select value={fb.rating} onChange={(e) => setFb({ ...fb, rating: e.target.value })}>
@@ -165,7 +210,13 @@ export default function CandidatePanel({ id, job, canEdit, isAdmin, onClose, onC
         />
         <button>Add</button>
       </form>
-      {cand.feedback.length === 0 && <div className="muted small">No feedback yet.</div>}
+      {cand.feedback_hidden > 0 && (
+        <div className="hidden-note">
+          {cand.feedback_hidden} {cand.feedback_hidden === 1 ? "review is" : "reviews are"} hidden until you
+          leave yours, so your rating is your own.
+        </div>
+      )}
+      {cand.feedback.length === 0 && cand.feedback_hidden === 0 && <div className="muted small">No feedback yet.</div>}
       {cand.feedback.map((f) => (
         <div key={f.id} className="feedback">
           <div>

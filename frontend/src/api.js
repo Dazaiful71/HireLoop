@@ -38,6 +38,18 @@ async function request(path, { method = "GET", body, form, raw } = {}) {
   return data;
 }
 
+// Must match REJECTION_REASONS in backend/app/models.py.
+export const REJECTION_REASONS = [
+  "skills gap",
+  "not enough experience",
+  "failed interview",
+  "communication",
+  "salary expectations",
+  "candidate withdrew",
+  "position filled",
+  "other",
+];
+
 export const api = {
   setupStatus: () => request("/auth/setup"),
   register: (body) => request("/auth/register", { method: "POST", body }),
@@ -46,6 +58,9 @@ export const api = {
   me: () => request("/auth/me"),
   users: () => request("/users"),
   inviteUser: (body) => request("/users", { method: "POST", body }),
+  updateUser: (id, body) => request(`/users/${id}`, { method: "PATCH", body }),
+  team: () => request("/team"),
+  myInterviews: () => request("/me/interviews"),
 
   jobs: () => request("/jobs"),
   job: (id) => request(`/jobs/${id}`),
@@ -60,13 +75,32 @@ export const api = {
     return request(`/jobs/${jobId}/candidates`, { method: "POST", form });
   },
   updateCandidate: (id, body) => request(`/candidates/${id}`, { method: "PATCH", body }),
-  moveStage: (id, stage) => request(`/candidates/${id}/stage`, { method: "POST", body: { stage } }),
+  moveStage: (id, stage, reason) => request(`/candidates/${id}/stage`, { method: "POST", body: { stage, reason } }),
+  assignInterviewers: (id, userIds) =>
+    request(`/candidates/${id}/interviewers`, { method: "PUT", body: { user_ids: userIds } }),
   addFeedback: (id, body) => request(`/candidates/${id}/feedback`, { method: "POST", body }),
   deleteCandidate: (id) => request(`/candidates/${id}`, { method: "DELETE" }),
 
   jobAnalytics: (jobId) => request(`/analytics/jobs/${jobId}`),
   overview: () => request("/analytics/overview"),
 };
+
+/** Opens the original resume in a new tab. It needs the auth header, so it's fetched as a blob. */
+export async function openResume(candidateId) {
+  const tab = window.open("", "_blank"); // open now, inside the click, so popup blockers allow it
+  const res = await fetch(`/api/candidates/${candidateId}/resume`, {
+    headers: { Authorization: `Bearer ${getToken()}` },
+  });
+  if (!res.ok) {
+    tab?.close();
+    const data = await res.json().catch(() => ({}));
+    throw new ApiError(res.status, data.detail || "Could not open the resume");
+  }
+  const url = URL.createObjectURL(await res.blob());
+  if (tab) tab.location.href = url;
+  else window.location.assign(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
 
 export function boardSocketUrl(jobId) {
   const proto = window.location.protocol === "https:" ? "wss" : "ws";

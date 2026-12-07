@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api } from "../api";
+import { api, REJECTION_REASONS } from "../api";
 import { useAuth } from "../App";
 import { useBoardSocket } from "../useBoardSocket";
 import CandidatePanel from "../components/CandidatePanel";
@@ -16,6 +16,9 @@ export default function Board() {
   const [toast, setToast] = useState("");
   const [uploading, setUploading] = useState(0);
   const [error, setError] = useState("");
+  const [rejecting, setRejecting] = useState(null); // candidate waiting for a rejection reason
+  const [reason, setReason] = useState(REJECTION_REASONS[0]);
+  const [panelVersion, setPanelVersion] = useState(0);
   const fileInput = useRef();
   const canEdit = user.role !== "interviewer";
 
@@ -60,28 +63,36 @@ export default function Board() {
 
   const uploadFiles = async (files) => {
     setError("");
+    const problems = []; // keep every failure (e.g. duplicates), not just the last one
     for (const file of files) {
       setUploading((n) => n + 1);
       try {
         upsert(await api.uploadResume(jobId, file));
       } catch (err) {
-        setError(`${file.name}: ${err.message}`);
+        problems.push(`${file.name}: ${err.message}`);
+        setError(problems.join("\n"));
       } finally {
         setUploading((n) => n - 1);
       }
     }
   };
 
-  const move = async (candidate, stage) => {
+  const move = async (candidate, stage, why) => {
     if (candidate.stage === stage) return;
+    if (stage === "rejected" && !why) {
+      setReason(REJECTION_REASONS[0]);
+      setRejecting(candidate); // ask why first; the modal calls move again with the reason
+      return;
+    }
     const previous = candidate.stage;
     upsert({ ...candidate, stage }); // optimistic: card moves instantly
     try {
-      upsert(await api.moveStage(candidate.id, stage));
+      upsert(await api.moveStage(candidate.id, stage, why));
     } catch (err) {
       upsert({ ...candidate, stage: previous }); // put it back if the server said no
       setError(err.message);
     }
+    setPanelVersion((v) => v + 1);
   };
 
   if (!job) return <div className="muted">{error || "Loading…"}</div>;
@@ -118,7 +129,7 @@ export default function Board() {
         )}
       </div>
 
-      {error && <div className="error">{error}</div>}
+      {error && <div className="error multiline">{error}</div>}
 
       <div className="board">
         {STAGES.map((stage) => {
@@ -150,6 +161,14 @@ export default function Board() {
                     <span className={`score s${Math.floor(c.match_score / 34)}`}>{c.match_score}%</span>
                   </div>
                   <div className="muted small">{c.email || "no email found"}</div>
+                  {c.interviewers.length > 0 && (
+                    <div className="muted small">
+                      Interviewers: {c.interviewers.map((u) => u.name).join(", ")}
+                    </div>
+                  )}
+                  {c.interviewers.some((u) => u.id === user.id) &&
+                    !c.feedback_author_ids.includes(user.id) &&
+                    !["hired", "rejected"].includes(c.stage) && <span className="badge">Your feedback needed</span>}
                   <div className="chips">
                     {c.skills.slice(0, 4).map((s) => (
                       <span key={s} className="chip">
@@ -169,6 +188,7 @@ export default function Board() {
       {selected && (
         <CandidatePanel
           id={selected}
+          version={panelVersion}
           job={job}
           canEdit={canEdit}
           isAdmin={user.role === "admin"}
@@ -180,6 +200,37 @@ export default function Board() {
           }}
           onMove={move}
         />
+      )}
+      {rejecting && (
+        <div className="modal-backdrop" onClick={() => setRejecting(null)}>
+          <form
+            className="card modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={(e) => {
+              e.preventDefault();
+              const cand = rejecting;
+              setRejecting(null);
+              move(cand, "rejected", reason);
+            }}
+          >
+            <h2>Reject {rejecting.name}</h2>
+            <label>
+              Main reason
+              <small>Shows up in Analytics, so you can see why candidates are lost.</small>
+              <select value={reason} onChange={(e) => setReason(e.target.value)} autoFocus>
+                {REJECTION_REASONS.map((r) => (
+                  <option key={r}>{r}</option>
+                ))}
+              </select>
+            </label>
+            <div className="row">
+              <button>Reject</button>
+              <button type="button" className="ghost" onClick={() => setRejecting(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
       )}
       {toast && <div className="toast">{toast}</div>}
     </section>

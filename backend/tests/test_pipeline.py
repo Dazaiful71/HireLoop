@@ -42,7 +42,7 @@ def test_stage_moves_feed_analytics(client, admin, job):
     for stage in ("screening", "interview", "offer", "hired"):
         assert client.post(f"/api/candidates/{a}/stage", headers=admin, json={"stage": stage}).status_code == 200
     client.post(f"/api/candidates/{b}/stage", headers=admin, json={"stage": "screening"})
-    client.post(f"/api/candidates/{b}/stage", headers=admin, json={"stage": "rejected"})
+    client.post(f"/api/candidates/{b}/stage", headers=admin, json={"stage": "rejected", "reason": "skills gap"})
 
     stats = client.get(f"/api/analytics/jobs/{job['id']}", headers=admin).json()
     funnel = {row["stage"]: row["count"] for row in stats["funnel"]}

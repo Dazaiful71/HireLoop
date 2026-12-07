@@ -5,7 +5,8 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import User
-from ..schemas import Token, UserCreate, UserOut
+from ..realtime import hub
+from ..schemas import Token, UserBrief, UserCreate, UserOut, UserUpdate
 from ..security import create_token, get_current_user, hash_password, require_role, verify_password
 
 router = APIRouter(prefix="/api", tags=["auth"])
@@ -34,6 +35,8 @@ def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get
     user = db.scalar(select(User).where(User.email == form.username.lower()))
     if not user or not verify_password(form.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Wrong email or password")
+    if not user.active:
+        raise HTTPException(status_code=403, detail="This account has been deactivated. Ask your admin.")
     return Token(access_token=create_token(user))
 
 
@@ -56,3 +59,31 @@ def invite_user(data: UserCreate, db: Session = Depends(get_db), _: User = Depen
 @router.get("/users", response_model=list[UserOut])
 def list_users(db: Session = Depends(get_db), _: User = Depends(require_role("admin"))):
     return db.scalars(select(User).order_by(User.created_at)).all()
+
+
+@router.get("/team", response_model=list[UserBrief])
+def active_teammates(db: Session = Depends(get_db), _: User = Depends(require_role("admin", "recruiter"))):
+    """Names only, for picking interviewers. The full list with emails stays admin-only."""
+    return db.scalars(select(User).where(User.active.is_(True)).order_by(User.name)).all()
+
+
+@router.patch("/users/{user_id}", response_model=UserOut)
+async def update_user(
+    user_id: int, data: UserUpdate, db: Session = Depends(get_db), admin: User = Depends(require_role("admin"))
+):
+    """Change someone's role, or deactivate them when they leave (their access ends immediately)."""
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    changes = data.model_dump(exclude_unset=True, exclude_none=True)
+    if target.id == admin.id and changes:
+        # Also guarantees the workspace always keeps at least one active admin (the one making the change).
+        raise HTTPException(status_code=400, detail="You can't change your own role or deactivate yourself")
+
+    for field, value in changes.items():
+        setattr(target, field, value)
+    db.commit()
+    db.refresh(target)
+    if not target.active:
+        await hub.disconnect_user(target.id)
+    return target

@@ -27,6 +27,48 @@ KNOWN_SKILLS = [
     "figma", "power bi", "excel", "tableau", "rest api", "graphql", "websockets",
 ]
 
+# People and LLMs write the same skill many ways ("Postgres", "ReactJS", "k8s"). Without this, a job
+# asking for "postgresql" scores a Postgres expert as missing it, which quietly ranks good people down.
+SKILL_ALIASES = {
+    "postgres": "postgresql", "postgre sql": "postgresql", "psql": "postgresql",
+    "reactjs": "react", "react.js": "react", "react js": "react",
+    "nodejs": "node.js", "node js": "node.js", "node": "node.js",
+    "nextjs": "next.js", "next js": "next.js",
+    "vuejs": "vue", "vue.js": "vue", "angularjs": "angular", "angular.js": "angular",
+    "expressjs": "express", "express.js": "express",
+    "js": "javascript", "es6": "javascript", "ts": "typescript",
+    "golang": "go", "cpp": "c++", "c plus plus": "c++", "c sharp": "c#", "csharp": "c#",
+    "k8s": "kubernetes", "mongo": "mongodb", "mongo db": "mongodb", "elastic search": "elasticsearch",
+    "amazon web services": "aws", "google cloud": "gcp", "google cloud platform": "gcp", "microsoft azure": "azure",
+    "springboot": "spring boot", "spring-boot": "spring boot",
+    "ml": "machine learning", "dl": "deep learning", "natural language processing": "nlp",
+    "sklearn": "scikit-learn", "scikit learn": "scikit-learn", "torch": "pytorch",
+    "llms": "llm", "large language models": "llm", "large language model": "llm",
+    "retrieval augmented generation": "rag",
+    "ci cd": "ci/cd", "cicd": "ci/cd", "ci-cd": "ci/cd",
+    "rest": "rest api", "rest apis": "rest api", "restful api": "rest api", "restful apis": "rest api",
+    "websocket": "websockets", "powerbi": "power bi", "ms excel": "excel", "microsoft excel": "excel",
+}
+# Too short or too common to search for in free resume text ("ts", "node", "rest"...);
+# still normalised when someone types them as a skill.
+_NOT_SEARCHED_IN_TEXT = {"js", "ts", "ml", "dl", "node", "rest", "torch", "psql", "es6"}
+
+
+def canonical_skill(skill: str) -> str:
+    key = " ".join(skill.strip().lower().split())
+    return SKILL_ALIASES.get(key, key)
+
+
+def canonical_skills(skills: list[str]) -> list[str]:
+    seen, out = set(), []
+    for s in skills:
+        key = canonical_skill(s)
+        if key and key not in seen:
+            seen.add(key)
+            out.append(key)
+    return out
+
+
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 # Loose on purpose (handles "+91 98765 43210", "(415) 555-0100", "020-2345-6789"); the digit
 # count check in parse_with_rules filters out dates, years and other number runs.
@@ -47,19 +89,21 @@ class ParsedResume(BaseModel):
     @field_validator("skills")
     @classmethod
     def dedupe_skills(cls, v: list[str]) -> list[str]:
-        seen, out = set(), []
-        for s in v:
-            key = s.strip().lower()
-            if key and key not in seen:
-                seen.add(key)
-                out.append(key)
-        return out
+        return canonical_skills(v)
 
 
 def _skill_in_text(skill: str, lowered: str) -> bool:
     # Word boundaries stop "go" matching "good" and "java" matching "javascript".
     pattern = r"(?<![\w+#.])" + re.escape(skill) + r"(?![\w+#])"
     return re.search(pattern, lowered) is not None
+
+
+def _skills_in_text(lowered: str) -> list[str]:
+    found = [s for s in KNOWN_SKILLS if _skill_in_text(s, lowered)]
+    for alias, skill in SKILL_ALIASES.items():
+        if alias not in _NOT_SEARCHED_IN_TEXT and skill not in found and _skill_in_text(alias, lowered):
+            found.append(skill)
+    return found
 
 
 def _guess_name(lines: list[str]) -> str:
@@ -89,7 +133,7 @@ def parse_with_rules(text: str) -> ParsedResume:
         name=_guess_name(text.split("\n")),
         email=email.group() if email else None,
         phone=phone,
-        skills=[s for s in KNOWN_SKILLS if _skill_in_text(s, lowered)],
+        skills=_skills_in_text(lowered),
         years_experience=max(years) if years else None,
         parsed_by="rules",
     )
@@ -141,8 +185,8 @@ def parse_resume(text: str) -> ParsedResume:
 
 def score_match(candidate_skills: list[str], required_skills: list[str]) -> int:
     """Percentage of the job's required skills the candidate has (0-100)."""
-    required = {s.strip().lower() for s in required_skills if s.strip()}
+    required = set(canonical_skills(required_skills))
     if not required:
         return 0
-    have = {s.lower() for s in candidate_skills}
+    have = set(canonical_skills(candidate_skills))
     return round(100 * len(required & have) / len(required))

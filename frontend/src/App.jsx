@@ -6,6 +6,7 @@ import Jobs from "./pages/Jobs";
 import Board from "./pages/Board";
 import Analytics from "./pages/Analytics";
 import Team from "./pages/Team";
+import MyInterviews from "./pages/MyInterviews";
 
 const AuthContext = createContext(null);
 export const useAuth = () => useContext(AuthContext);
@@ -20,6 +21,7 @@ function Shell({ children }) {
         </Link>
         <nav>
           <Link to="/">Jobs</Link>
+          <Link to="/interviews">My interviews</Link>
           <Link to="/analytics">Analytics</Link>
           {user.role === "admin" && <Link to="/team">Team</Link>}
         </nav>
@@ -77,6 +79,7 @@ export default function App() {
                 <Routes>
                   <Route path="/" element={<Jobs />} />
                   <Route path="/jobs/:jobId" element={<Board />} />
+                  <Route path="/interviews" element={<MyInterviews />} />
                   <Route path="/analytics" element={<Analytics />} />
                   <Route path="/team" element={user.role === "admin" ? <Team /> : <Navigate to="/" />} />
                 </Routes>

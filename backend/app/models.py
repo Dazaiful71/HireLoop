@@ -1,12 +1,23 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, DateTime, Float, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, Column, DateTime, Float, ForeignKey, Integer, String, Table, Text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .db import Base
 
 ROLES = ("admin", "recruiter", "interviewer")
 STAGES = ("applied", "screening", "interview", "offer", "hired", "rejected")
+# A fixed list (not free text) so analytics can answer "why do we lose candidates?".
+REJECTION_REASONS = (
+    "skills gap",
+    "not enough experience",
+    "failed interview",
+    "communication",
+    "salary expectations",
+    "candidate withdrew",
+    "position filled",
+    "other",
+)
 
 
 def utcnow() -> datetime:
@@ -21,6 +32,8 @@ class User(Base):
     name: Mapped[str] = mapped_column(String(120))
     password_hash: Mapped[str] = mapped_column(String(128))
     role: Mapped[str] = mapped_column(String(20), default="recruiter")
+    # Deactivated users can't log in and their existing tokens stop working immediately.
+    active: Mapped[bool] = mapped_column(Boolean, default=True, server_default=true())
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
@@ -37,6 +50,15 @@ class Job(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     candidates: Mapped[list["Candidate"]] = relationship(back_populates="job", cascade="all, delete-orphan")
+
+
+# Who is expected to interview (and leave feedback on) each candidate.
+candidate_interviewers = Table(
+    "candidate_interviewers",
+    Base.metadata,
+    Column("candidate_id", ForeignKey("candidates.id", ondelete="CASCADE"), primary_key=True),
+    Column("user_id", ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
+)
 
 
 class Candidate(Base):
@@ -60,6 +82,15 @@ class Candidate(Base):
     job: Mapped[Job] = relationship(back_populates="candidates")
     feedback: Mapped[list["Feedback"]] = relationship(back_populates="candidate", cascade="all, delete-orphan")
     events: Mapped[list["StageEvent"]] = relationship(back_populates="candidate", cascade="all, delete-orphan")
+    interviewers: Mapped[list[User]] = relationship(secondary=candidate_interviewers, order_by=User.name)
+
+    @property
+    def has_resume_file(self) -> bool:
+        return bool(self.resume_file)
+
+    @property
+    def feedback_author_ids(self) -> list[int]:
+        return sorted({f.author_id for f in self.feedback})
 
 
 class Feedback(Base):
@@ -86,6 +117,7 @@ class StageEvent(Base):
     from_stage: Mapped[str | None] = mapped_column(String(20), nullable=True)
     to_stage: Mapped[str] = mapped_column(String(20))
     changed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    reason: Mapped[str | None] = mapped_column(String(40), nullable=True)  # set when to_stage == "rejected"
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     candidate: Mapped[Candidate] = relationship(back_populates="events")

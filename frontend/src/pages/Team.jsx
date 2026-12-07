@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { api } from "../api";
+import { useAuth } from "../App";
 
 export default function Team() {
+  const { user: me } = useAuth();
   const [users, setUsers] = useState([]);
   const [form, setForm] = useState({ name: "", email: "", password: "", role: "recruiter" });
   const [msg, setMsg] = useState("");
@@ -24,6 +26,23 @@ export default function Team() {
     } catch (err) {
       setError(err.message);
     }
+  };
+
+  const update = async (u, body, done) => {
+    setError("");
+    setMsg("");
+    try {
+      await api.updateUser(u.id, body);
+      setMsg(done);
+      load();
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const toggleActive = (u) => {
+    if (u.active && !window.confirm(`Deactivate ${u.name}? They lose access immediately.`)) return;
+    update(u, { active: !u.active }, `${u.name} was ${u.active ? "deactivated" : "reactivated"}.`);
   };
 
   return (
@@ -64,10 +83,30 @@ export default function Team() {
       </form>
       <div className="card">
         {users.map((u) => (
-          <div key={u.id} className="team-row">
-            <b>{u.name}</b>
+          <div key={u.id} className={`team-row ${u.active ? "" : "inactive"}`}>
+            <b>
+              {u.name} {!u.active && <span className="muted small">(deactivated)</span>}
+            </b>
             <span className="muted">{u.email}</span>
-            <span className={`status ${u.role}`}>{u.role}</span>
+            {u.id === me.id ? (
+              <span className={`status ${u.role}`}>{u.role} (you)</span>
+            ) : (
+              <select
+                value={u.role}
+                onChange={(e) => update(u, { role: e.target.value }, `${u.name} is now ${e.target.value}.`)}
+              >
+                <option value="recruiter">recruiter</option>
+                <option value="interviewer">interviewer</option>
+                <option value="admin">admin</option>
+              </select>
+            )}
+            {u.id !== me.id ? (
+              <button className={`ghost small ${u.active ? "danger" : ""}`} onClick={() => toggleActive(u)}>
+                {u.active ? "Deactivate" : "Reactivate"}
+              </button>
+            ) : (
+              <span />
+            )}
           </div>
         ))}
       </div>

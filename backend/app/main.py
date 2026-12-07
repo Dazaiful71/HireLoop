@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.exceptions import HTTPException
 
 from .config import settings
-from .db import Base, SessionLocal, engine
+from .db import Base, SessionLocal, engine, upgrade_schema
 from .models import Job
 from .realtime import hub
 from .routers import analytics, auth, candidates, jobs
@@ -24,6 +24,7 @@ app.add_middleware(
 )
 
 Base.metadata.create_all(bind=engine)
+upgrade_schema()
 
 app.include_router(auth.router)
 app.include_router(jobs.router)
@@ -52,7 +53,7 @@ async def board_socket(ws: WebSocket, job_id: int, token: str = ""):
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
-    await hub.join(job_id, ws)
+    await hub.join(job_id, ws, user.id)
     await hub.broadcast(job_id, {"type": "presence", "viewers": hub.viewers(job_id), "joined": user.name})
     try:
         while True:

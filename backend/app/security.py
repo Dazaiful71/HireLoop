@@ -40,7 +40,8 @@ def user_from_token(token: str, db: Session) -> User:
     except (jwt.PyJWTError, KeyError, ValueError):
         raise unauthorized
     user = db.get(User, user_id)
-    if user is None:
+    # Checked on every request, so deactivating someone locks them out at once, not when the token expires.
+    if user is None or not user.active:
         raise unauthorized
     return user
 

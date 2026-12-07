@@ -6,7 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
-from ..models import STAGES, Candidate, Job, StageEvent, User
+from ..models import REJECTION_REASONS, STAGES, Candidate, Job, StageEvent, User
 from ..security import get_current_user
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
@@ -55,6 +55,18 @@ def job_metrics(db: Session, job_id: int) -> dict:
         if hired:
             hire_days.append((_aware(hired.at) - _aware(evs[0].at)).total_seconds() / 86400)
 
+    # Why and where candidates are lost: the latest rejection of everyone currently rejected.
+    reasons = {r: 0 for r in REJECTION_REASONS}
+    rejected_from: dict[str, int] = defaultdict(int)
+    for c in candidates:
+        if c.stage != "rejected":
+            continue
+        last = next((e for e in reversed(per_candidate[c.id]) if e.to_stage == "rejected"), None)
+        key = last.reason if last and last.reason else "not recorded"
+        reasons[key] = reasons.get(key, 0) + 1
+        if last and last.from_stage:
+            rejected_from[last.from_stage] += 1
+
     applied = funnel[0]["count"]
     hired_count = funnel[-1]["count"]
     return {
@@ -65,6 +77,8 @@ def job_metrics(db: Session, job_id: int) -> dict:
         "avg_days_in_stage": {s: round(sum(v) / len(v), 2) for s, v in stage_days.items() if v},
         "avg_days_to_hire": round(sum(hire_days) / len(hire_days), 2) if hire_days else None,
         "conversion_rate": round(100 * hired_count / applied, 1) if applied else 0.0,
+        "rejection_reasons": {r: n for r, n in reasons.items() if n},
+        "rejected_from_stage": dict(rejected_from),
     }
 
 
@@ -89,4 +103,12 @@ def overview(db: Session = Depends(get_db), _: User = Depends(get_current_user))
         "hired": sum(1 for c in candidates if c.stage == "hired"),
         "in_interview": sum(1 for c in candidates if c.stage == "interview"),
         "parsed_by": dict(by_source),
+        # PRD metric: candidates should have feedback before a decision. Assigned but not yet given:
+        "feedback_pending": sum(
+            1
+            for c in candidates
+            if c.stage not in ("hired", "rejected")
+            for u in c.interviewers
+            if u.id not in c.feedback_author_ids
+        ),
     }

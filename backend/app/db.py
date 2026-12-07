@@ -18,3 +18,25 @@ def get_db():
         yield db
     finally:
         db.close()
+
+
+# Columns added after v1. `create_all` only creates missing *tables*, so an existing database
+# would crash on the new columns; add them in place. (Small enough not to need Alembic yet.)
+_ADDED_COLUMNS = {
+    "users": {"active": "BOOLEAN NOT NULL DEFAULT TRUE"},
+    "stage_events": {"reason": "VARCHAR(40)"},
+}
+
+
+def upgrade_schema() -> None:
+    from sqlalchemy import inspect, text
+
+    inspector = inspect(engine)
+    with engine.begin() as conn:
+        for table, columns in _ADDED_COLUMNS.items():
+            if not inspector.has_table(table):
+                continue
+            existing = {c["name"] for c in inspector.get_columns(table)}
+            for name, ddl in columns.items():
+                if name not in existing:
+                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))

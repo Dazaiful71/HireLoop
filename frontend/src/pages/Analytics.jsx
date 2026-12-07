@@ -24,6 +24,22 @@ function Funnel({ rows }) {
   );
 }
 
+function Reasons({ reasons }) {
+  const entries = Object.entries(reasons).sort((a, b) => b[1] - a[1]);
+  const top = Math.max(1, ...entries.map(([, n]) => n));
+  return (
+    <div className="reason-list">
+      {entries.map(([r, n]) => (
+        <div key={r} className="reason-row">
+          <span>{r}</span>
+          <div className="reason-bar" style={{ width: `${(100 * n) / top}%` }} />
+          <b>{n}</b>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export default function Analytics() {
   const [overview, setOverview] = useState(null);
   const [jobs, setJobs] = useState([]);
@@ -61,6 +77,9 @@ export default function Analytics() {
           <div className="card kpi">
             <b>{overview.hired}</b>hired
           </div>
+          <div className="card kpi">
+            <b>{overview.feedback_pending}</b>interviews awaiting feedback
+          </div>
         </div>
       )}
 
@@ -90,6 +109,20 @@ export default function Analytics() {
                   <b>{stats.current_by_stage.rejected}</b>rejected
                 </div>
               </div>
+              {Object.keys(stats.rejection_reasons).length > 0 && (
+                <>
+                  <h3>Why candidates were rejected</h3>
+                  <Reasons reasons={stats.rejection_reasons} />
+                  {Object.keys(stats.rejected_from_stage).length > 0 && (
+                    <div className="muted small" style={{ marginTop: 8 }}>
+                      Rejected at:{" "}
+                      {Object.entries(stats.rejected_from_stage)
+                        .map(([s, n]) => `${s} ${n}`)
+                        .join(" · ")}
+                    </div>
+                  )}
+                </>
+              )}
               {Object.keys(stats.avg_days_in_stage).length > 0 && (
                 <>
                   <h3>Average days in each stage</h3>

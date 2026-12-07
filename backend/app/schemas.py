@@ -1,8 +1,8 @@
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator, model_validator
 
-from .models import ROLES, STAGES
+from .models import REJECTION_REASONS, ROLES, STAGES
 
 
 class Token(BaseModel):
@@ -31,6 +31,26 @@ class UserOut(BaseModel):
     email: str
     name: str
     role: str
+    active: bool = True
+
+
+class UserUpdate(BaseModel):
+    role: str | None = None
+    active: bool | None = None
+
+    @field_validator("role")
+    @classmethod
+    def valid_role(cls, v: str | None) -> str | None:
+        if v is not None and v not in ROLES:
+            raise ValueError(f"role must be one of {ROLES}")
+        return v
+
+
+class UserBrief(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
 
 
 class JobCreate(BaseModel):
@@ -77,6 +97,9 @@ class CandidateOut(BaseModel):
     match_score: int
     stage: str
     parsed_by: str
+    has_resume_file: bool = False
+    interviewers: list[UserBrief] = []
+    feedback_author_ids: list[int] = []
     created_at: datetime
     updated_at: datetime
 
@@ -84,6 +107,18 @@ class CandidateOut(BaseModel):
 class CandidateDetail(CandidateOut):
     resume_text: str
     feedback: list[FeedbackOut] = []
+    # Feedback is blind: until you've left your own, other people's ratings are hidden.
+    feedback_hidden: int = 0
+    rejection_reason: str | None = None
+
+
+class InterviewerAssign(BaseModel):
+    user_ids: list[int]
+
+
+class MyInterview(BaseModel):
+    candidate: CandidateOut
+    job_title: str
 
 
 class CandidateUpdate(BaseModel):
@@ -96,6 +131,7 @@ class CandidateUpdate(BaseModel):
 
 class StageMove(BaseModel):
     stage: str
+    reason: str | None = None
 
     @field_validator("stage")
     @classmethod
@@ -103,3 +139,12 @@ class StageMove(BaseModel):
         if v not in STAGES:
             raise ValueError(f"stage must be one of {STAGES}")
         return v
+
+    @model_validator(mode="after")
+    def reason_when_rejecting(self) -> "StageMove":
+        if self.stage == "rejected":
+            if self.reason not in REJECTION_REASONS:
+                raise ValueError(f"a rejection reason is required, one of {REJECTION_REASONS}")
+        else:
+            self.reason = None
+        return self
