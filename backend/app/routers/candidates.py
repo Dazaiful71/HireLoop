@@ -11,7 +11,7 @@ from .. import events
 from ..config import settings
 from ..db import get_db
 from ..ingest import IngestError, candidate_event, delete_file, ingest
-from ..models import Candidate, Feedback, Job, User
+from ..models import Candidate, Feedback, Job, StageEvent, User
 from ..parsing import canonical_skills, parse_resume, score_match
 from ..parsing.insights import generate_brief
 from ..schemas import (
