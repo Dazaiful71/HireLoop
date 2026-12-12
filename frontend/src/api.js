@@ -80,6 +80,8 @@ export const api = {
     request(`/candidates/${id}/interviewers`, { method: "PUT", body: { user_ids: userIds } }),
   addFeedback: (id, body) => request(`/candidates/${id}/feedback`, { method: "POST", body }),
   deleteCandidate: (id) => request(`/candidates/${id}`, { method: "DELETE" }),
+  brief: (id, refresh = false) =>
+    request(`/candidates/${id}/brief${refresh ? "?refresh=true" : ""}`, { method: "POST" }),
 
   jobAnalytics: (jobId) => request(`/analytics/jobs/${jobId}`),
   overview: () => request("/analytics/overview"),

@@ -1,0 +1,6 @@
+MOHAMMED ASIF KHAN
+asif.khan@example.com
++971 50 123 4567
+
+DevOps engineer, 5 years of experience.
+Worked with k8s, Terraform, AWS and GitHub Actions for CI/CD pipelines.

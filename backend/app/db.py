@@ -25,6 +25,15 @@ def get_db():
 _ADDED_COLUMNS = {
     "users": {"active": "BOOLEAN NOT NULL DEFAULT TRUE"},
     "stage_events": {"reason": "VARCHAR(40)"},
+    "candidates": {
+        "source": "VARCHAR(20) NOT NULL DEFAULT 'upload'",
+        "parse_status": "VARCHAR(20) NOT NULL DEFAULT 'done'",
+        "parse_error": "TEXT",
+        "semantic_score": "INTEGER",
+        "semantic_matches": "JSON",
+        "ai_summary": "TEXT",
+        "ai_questions": "JSON",
+    },
 }
 
 

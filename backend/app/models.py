@@ -76,6 +76,18 @@ class Candidate(Base):
     parsed_by: Mapped[str] = mapped_column(String(20), default="rules")
     resume_file: Mapped[str | None] = mapped_column(String(255), nullable=True)
     resume_text: Mapped[str] = mapped_column(Text, default="")
+    # Where the resume came from: "upload" (dragged onto the board) or "email" (email intake).
+    source: Mapped[str] = mapped_column(String(20), default="upload", server_default="upload")
+    # "pending" while a background worker parses the file, then "done" or "failed".
+    parse_status: Mapped[str] = mapped_column(String(20), default="done", server_default="done")
+    parse_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Embedding-based score next to the keyword score: does the resume *describe* each required
+    # skill, even in other words? None when Gemini isn't configured or the call failed.
+    semantic_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    semantic_matches: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    # AI brief for interviewers, generated on demand and cached.
+    ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    ai_questions: Mapped[list | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
@@ -87,6 +99,10 @@ class Candidate(Base):
     @property
     def has_resume_file(self) -> bool:
         return bool(self.resume_file)
+
+    @property
+    def has_brief(self) -> bool:
+        return bool(self.ai_summary)
 
     @property
     def feedback_author_ids(self) -> list[int]:
@@ -121,3 +137,18 @@ class StageEvent(Base):
     at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
     candidate: Mapped[Candidate] = relationship(back_populates="events")
+
+
+class InboundEmail(Base):
+    """One row per email received by the intake webhook. The unique message id makes the
+    webhook idempotent: Mailgun retries on errors, and a retried email must not add candidates twice."""
+
+    __tablename__ = "inbound_emails"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    message_id: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True)
+    sender: Mapped[str] = mapped_column(String(255), default="")
+    subject: Mapped[str] = mapped_column(String(255), default="")
+    status: Mapped[str] = mapped_column(String(40), default="received")
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -160,3 +160,19 @@ main { padding: 24px 28px; max-width: 1500px; margin: 0 auto; }
   .topbar { flex-wrap: wrap; gap: 10px; padding: 10px 14px; }
   main { padding: 16px; }
 }
+
+/* v2: background parsing, AI fit score, email intake, AI brief */
+.scores { display: flex; gap: 4px; flex-shrink: 0; }
+.score.ai { background: #ece9ff; color: #5b4bd5; }
+.score.pending { background: #eceef5; color: var(--muted); }
+.parse-failed { color: var(--bad); }
+.badge.email { background: var(--brand-soft); color: var(--brand); }
+.evidence { margin-top: 10px; font-size: 0.85rem; }
+.evidence summary { cursor: pointer; color: var(--brand); font-weight: 600; }
+.evidence ul { list-style: none; padding: 0; margin: 8px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.evidence li.hit b { color: var(--ok); }
+.evidence li.miss b { color: var(--bad); }
+.brief { background: #f6f5ff; border: 1px solid #e3e0ff; border-radius: 10px; padding: 12px 14px; font-size: 0.9rem; }
+.brief p { margin: 0 0 8px; }
+.brief ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
+.brief-btn { margin-top: 0; }

@@ -1,0 +1,7 @@
+Curriculum Vitae
+Sneha Patil
+sneha.patil@example.com
++91 98111 22334
+
+Android developer, 3 years of professional experience.
+Kotlin, Java, Firebase, Git

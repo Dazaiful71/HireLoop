@@ -1,6 +1,6 @@
 # HireLoop: Product Requirements Document
 
-**Status:** v1 shipped · **Owner:** Soham Jadhav
+**Status:** v2 built (queue, email intake, AI fit score, AI brief, accuracy check) · **Owner:** Soham Jadhav
 
 ## 1. Problem
 
@@ -93,8 +93,27 @@ Every stage change is stored as an event, so funnel and time-in-stage metrics ar
 - **Bias from keyword scoring:** the score ranks, it never rejects; humans make every stage decision.
 - **Personal data in resumes:** role-based access, hashed passwords, JWT auth; uploaded files are not public.
 
-## 8. What's next
+- **AI fit score can be wrong in both directions:** it is shown next to the keyword score, never instead
+  of it, and every counted skill shows the resume line that earned it. The similarity threshold is a
+  setting (`SEMANTIC_THRESHOLD`) to be tuned against labelled examples, not a constant to trust.
+- **AI brief cost:** generated only when someone asks, then cached. No brief is invented on failure.
+- **Email intake is a public endpoint:** every request must carry a valid Mailgun signature, be
+  recent (15 minutes) and have an unseen Message-Id.
 
-1. Deploy a hosted demo and run a pilot with a college placement cell.
-2. Track the success metrics above for two hiring rounds.
-3. Based on pilot feedback, decide between email integration and better parsing for scanned resumes.
+## 8. v2 requirements
+
+| # | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| R11 | Uploads never wait for parsing | With Redis, upload returns a pending card at once (202); the card fills in live; failures show on the card |
+| R12 | More than one API server | A change made through server A reaches viewers connected to server B (Redis pub/sub) |
+| R13 | Email intake | Email to `jobs+<id>@domain` creates candidates from attachments; unsigned, stale or repeated requests add nothing |
+| R14 | Explainable semantic score | Each required skill shows matched / not matched and the resume line used as evidence |
+| R15 | AI brief | Summary + 5 questions focused on missing skills; cached; clear error when unavailable |
+| R16 | Measured parsing quality | Field-level accuracy report; CI fails if the rule-based parser regresses |
+
+## 9. What's next
+
+1. Deploy the hosted demo (render.yaml) and run a pilot with a college placement cell.
+2. Track the success metrics above for two hiring rounds; run the `--llm` accuracy comparison on
+   real (anonymised) resumes to decide whether LLM parsing is worth its cost.
+3. Move uploaded files to object storage (S3) so they survive redeploys and are shared by every server.

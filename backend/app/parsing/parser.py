@@ -76,6 +76,10 @@ EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 PHONE_RE = re.compile(r"\+?\(?\d[\d \t().-]{8,18}\d")
 YEARS_RE = re.compile(r"(\d{1,2}(?:\.\d)?)\s*\+?\s*(?:years?|yrs?)\b(?:\s+of)?(?:\s+\w+){0,2}\s+experience", re.I)
 HEADING_WORDS = {"resume", "curriculum vitae", "cv", "profile", "summary", "contact"}
+# "Rahul Verma - Software Engineer", "Vikram Singh | Data Analyst": keep only the part before the title.
+NAME_TITLE_SEPARATOR = re.compile(r"\s+[|\-–—]\s+")
+# Found by eval/evaluate_parser.py: a student's 10-digit roll number was picked as her phone number.
+NOT_A_PHONE_LINE = re.compile(r"\b(roll|reg(istration)?|enrol+ment|student id|id no|usn|prn)\b", re.I)
 
 
 class ParsedResume(BaseModel):
@@ -108,7 +112,7 @@ def _skills_in_text(lowered: str) -> list[str]:
 
 def _guess_name(lines: list[str]) -> str:
     for line in lines[:6]:
-        clean = line.strip()
+        clean = NAME_TITLE_SEPARATOR.split(line.strip())[0]
         if not clean or EMAIL_RE.search(clean) or any(ch.isdigit() for ch in clean):
             continue
         if clean.lower() in HEADING_WORDS:
@@ -124,6 +128,9 @@ def parse_with_rules(text: str) -> ParsedResume:
     email = EMAIL_RE.search(text)
     phone = None
     for match in PHONE_RE.finditer(text):
+        line_start = text.rfind("\n", 0, match.start()) + 1
+        if NOT_A_PHONE_LINE.search(text[line_start : match.start()]):
+            continue
         digits = re.sub(r"\D", "", match.group())
         if 10 <= len(digits) <= 13:
             phone = match.group().strip()

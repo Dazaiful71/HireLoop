@@ -42,21 +42,32 @@ def _from_image(data: bytes) -> str:
         raise ExtractionError(f"Could not OCR image: {exc}") from exc
 
 
-def extract_text(data: bytes, content_type: str, filename: str = "") -> str:
+def file_kind(content_type: str, filename: str = "") -> str:
+    """"pdf", "image" or "text"; raises ExtractionError for anything else. Cheap, so uploads can be
+    checked before they are queued for (slow) extraction in the background."""
     content_type = (content_type or "").lower()
     name = filename.lower()
-
     if content_type in PDF_TYPES or name.endswith(".pdf"):
+        return "pdf"
+    if content_type in IMAGE_TYPES or name.endswith((".png", ".jpg", ".jpeg", ".webp")):
+        return "image"
+    if content_type in TEXT_TYPES or name.endswith(".txt"):
+        return "text"
+    raise ExtractionError("Unsupported file type. Upload a PDF, PNG/JPG image or .txt file.")
+
+
+def extract_text(data: bytes, content_type: str, filename: str = "") -> str:
+    kind = file_kind(content_type, filename)
+
+    if kind == "pdf":
         text = _from_pdf(data)
         if not text.strip():
             # Scanned PDFs have no text layer; tell the user instead of storing an empty profile.
             raise ExtractionError("This PDF has no text layer (probably scanned). Upload it as an image instead.")
-    elif content_type in IMAGE_TYPES or name.endswith((".png", ".jpg", ".jpeg", ".webp")):
+    elif kind == "image":
         text = _from_image(data)
-    elif content_type in TEXT_TYPES or name.endswith(".txt"):
-        text = data.decode("utf-8", errors="replace")
     else:
-        raise ExtractionError("Unsupported file type. Upload a PDF, PNG/JPG image or .txt file.")
+        text = data.decode("utf-8", errors="replace")
 
     text = _clean(text)
     if not text:

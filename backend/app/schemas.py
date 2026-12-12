@@ -84,6 +84,15 @@ class FeedbackOut(BaseModel):
     created_at: datetime
 
 
+class SkillEvidence(BaseModel):
+    """Why the semantic score counted (or didn't count) one required skill."""
+
+    skill: str
+    matched: bool
+    similarity: float
+    evidence: str = ""
+
+
 class CandidateOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -97,6 +106,12 @@ class CandidateOut(BaseModel):
     match_score: int
     stage: str
     parsed_by: str
+    source: str = "upload"
+    parse_status: str = "done"
+    parse_error: str | None = None
+    semantic_score: int | None = None
+    semantic_matches: list[SkillEvidence] | None = None
+    has_brief: bool = False
     has_resume_file: bool = False
     interviewers: list[UserBrief] = []
     feedback_author_ids: list[int] = []
@@ -110,6 +125,13 @@ class CandidateDetail(CandidateOut):
     # Feedback is blind: until you've left your own, other people's ratings are hidden.
     feedback_hidden: int = 0
     rejection_reason: str | None = None
+    ai_summary: str | None = None
+    ai_questions: list[str] | None = None
+
+
+class CandidateBrief(BaseModel):
+    summary: str
+    questions: list[str]
 
 
 class InterviewerAssign(BaseModel):

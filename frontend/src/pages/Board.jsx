@@ -6,6 +6,16 @@ import { useBoardSocket } from "../useBoardSocket";
 import CandidatePanel from "../components/CandidatePanel";
 
 export const STAGES = ["applied", "screening", "interview", "offer", "hired", "rejected"];
+// Names the server uses for events that no team member triggered (see backend/app/ingest.py, tasks.py).
+const PARSER = "HireLoop parser";
+const EMAIL_INTAKE = "Email intake";
+
+function CardStatus({ c }) {
+  if (c.parse_status === "pending") return <div className="muted small">Reading resume…</div>;
+  if (c.parse_status === "failed")
+    return <div className="small parse-failed">Couldn't read this resume: {c.parse_error}</div>;
+  return <div className="muted small">{c.email || "no email found"}</div>;
+}
 
 export default function Board() {
   const { jobId } = useParams();
@@ -20,6 +30,8 @@ export default function Board() {
   const [reason, setReason] = useState(REJECTION_REASONS[0]);
   const [panelVersion, setPanelVersion] = useState(0);
   const fileInput = useRef();
+  const selectedRef = useRef(null);
+  selectedRef.current = selected;
   const canEdit = user.role !== "interviewer";
 
   useEffect(() => {
@@ -44,11 +56,20 @@ export default function Board() {
   const onEvent = useCallback(
     (event) => {
       if (event.candidate) upsert(event.candidate);
-      if (event.type === "candidate_deleted") setCandidates((l) => l.filter((c) => c.id !== event.candidate_id));
+      // Keep an open panel current, e.g. when parsing finishes or someone generates the AI brief.
+      if (event.candidate && event.candidate.id === selectedRef.current) setPanelVersion((v) => v + 1);
+      if (event.type === "candidate_deleted" || event.type === "upload_rejected")
+        setCandidates((l) => l.filter((c) => c.id !== event.candidate_id));
+      if (event.type === "upload_rejected") {
+        // Found to be a duplicate only after background parsing, so the upload itself succeeded.
+        setError((prev) => [prev, event.detail].filter(Boolean).join("\n"));
+        return;
+      }
+      if (event.by === PARSER) return; // a card filling in after parsing is visible on its own
       if (event.by && event.by !== user.name) {
         const name = event.candidate?.name || "a candidate";
         const text = {
-          candidate_added: `${event.by} added ${name}`,
+          candidate_added: event.by === EMAIL_INTAKE ? `New application by email` : `${event.by} added ${name}`,
           candidate_moved: `${event.by} moved ${name} to ${event.candidate?.stage}`,
           candidate_updated: `${event.by} edited ${name}`,
           feedback_added: `${event.by} left feedback`,
@@ -158,9 +179,26 @@ export default function Board() {
                 >
                   <div className="cand-top">
                     <strong>{c.name}</strong>
-                    <span className={`score s${Math.floor(c.match_score / 34)}`}>{c.match_score}%</span>
+                    {c.parse_status === "pending" ? (
+                      <span className="score pending">…</span>
+                    ) : (
+                      <span className="scores">
+                        <span
+                          className={`score s${Math.floor(c.match_score / 34)}`}
+                          title="Keyword match: required skills listed by name"
+                        >
+                          {c.match_score}%
+                        </span>
+                        {c.semantic_score !== null && c.semantic_score !== undefined && (
+                          <span className="score ai" title="AI fit: required skills the resume describes, in any words">
+                            AI {c.semantic_score}%
+                          </span>
+                        )}
+                      </span>
+                    )}
                   </div>
-                  <div className="muted small">{c.email || "no email found"}</div>
+                  <CardStatus c={c} />
+                  {c.source === "email" && <span className="badge email">via email</span>}
                   {c.interviewers.length > 0 && (
                     <div className="muted small">
                       Interviewers: {c.interviewers.map((u) => u.name).join(", ")}

@@ -43,3 +43,4 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker build -t hireloop-backend ./backend
       - run: docker build -t hireloop-frontend ./frontend
+      - run: docker build -t hireloop-app .  # single-image deploy (render.yaml)

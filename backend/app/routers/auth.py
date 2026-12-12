@@ -5,7 +5,7 @@ from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import User
-from ..realtime import hub
+from .. import events
 from ..schemas import Token, UserBrief, UserCreate, UserOut, UserUpdate
 from ..security import create_token, get_current_user, hash_password, require_role, verify_password
 
@@ -85,5 +85,5 @@ async def update_user(
     db.commit()
     db.refresh(target)
     if not target.active:
-        await hub.disconnect_user(target.id)
+        await events.disconnect_user(target.id)
     return target

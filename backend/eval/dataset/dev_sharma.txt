@@ -1,0 +1,6 @@
+Dev Sharma
+dev.sharma@example.com
++44 20 7946 0958
+
+Go and Rust engineer with 6 years of experience building high-throughput APIs.
+Also: gRPC, Kubernetes, PostgreSQL, Linux

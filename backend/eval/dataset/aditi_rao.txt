@@ -1,0 +1,8 @@
+Aditi Rao
+B.Tech Computer Engineering student (2023 - 2027)
+Roll No: 2021300045
+aditi.rao@example.com
++91 91234 50000
+
+Skills: Python, Flask, MongoDB, Machine Learning, Pandas
+Projects: built REST APIs for a campus events app.

@@ -10,6 +10,8 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
   const [error, setError] = useState("");
   const [showText, setShowText] = useState(false);
   const [team, setTeam] = useState([]);
+  const [briefLoading, setBriefLoading] = useState(false);
+  const [briefError, setBriefError] = useState("");
 
   const load = () => api.candidate(id).then(setCand).catch((e) => setError(e.message));
   useEffect(() => {
@@ -59,6 +61,19 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
   };
 
   const viewResume = () => openResume(id).catch((err) => setError(err.message));
+
+  const makeBrief = async (refresh) => {
+    setBriefLoading(true);
+    setBriefError("");
+    try {
+      const brief = await api.brief(id, refresh);
+      setCand((c) => ({ ...c, ai_summary: brief.summary, ai_questions: brief.questions, has_brief: true }));
+    } catch (err) {
+      setBriefError(err.message);
+    } finally {
+      setBriefLoading(false);
+    }
+  };
 
   const remove = async () => {
     if (!window.confirm(`Delete ${cand.name}? This cannot be undone.`)) return;
@@ -110,13 +125,21 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
       ) : (
         <>
           <h2>{cand.name}</h2>
+          {cand.parse_status === "pending" && <div className="ok">Reading this resume… the card fills in by itself.</div>}
+          {cand.parse_status === "failed" && <div className="error">Couldn't read this resume: {cand.parse_error}</div>}
           <div className="muted">
             {cand.email || "no email"} · {cand.phone || "no phone"}
+            {cand.source === "email" && " · applied by email"}
           </div>
           <div className="facts">
-            <div>
+            <div title="Required skills listed by name">
               <b>{cand.match_score}%</b> match
             </div>
+            {cand.semantic_score !== null && cand.semantic_score !== undefined && (
+              <div title="Required skills the resume describes, in any words">
+                <b>{cand.semantic_score}%</b> AI fit
+              </div>
+            )}
             <div>
               <b>{cand.years_experience ?? "?"}</b> yrs exp.
             </div>
@@ -132,6 +155,26 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
             ))}
           </div>
           {missing.length > 0 && <div className="muted small">Missing: {missing.join(", ")}</div>}
+          {cand.semantic_matches && cand.semantic_matches.length > 0 && (
+            <details className="evidence">
+              <summary>Why this AI fit score?</summary>
+              <ul>
+                {cand.semantic_matches.map((m) => (
+                  <li key={m.skill} className={m.matched ? "hit" : "miss"}>
+                    <b>
+                      {m.matched ? "✓" : "✗"} {m.skill}
+                    </b>
+                    {m.matched ? (
+                      <span> — “{m.evidence}”</span>
+                    ) : (
+                      <span className="muted"> — nothing close enough on the resume</span>
+                    )}
+                    {m.similarity < 1 && <span className="muted small"> ({m.similarity.toFixed(2)})</span>}
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {cand.stage === "rejected" && cand.rejection_reason && (
             <div className="muted small">Rejected: {cand.rejection_reason}</div>
           )}
@@ -173,6 +216,30 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
       )}
 
       {error && <div className="error">{error}</div>}
+
+      {cand.parse_status === "done" && (
+        <>
+          <h3>AI brief</h3>
+          {cand.ai_summary ? (
+            <div className="brief">
+              <p>{cand.ai_summary}</p>
+              <ol>
+                {(cand.ai_questions || []).map((q, i) => (
+                  <li key={i}>{q}</li>
+                ))}
+              </ol>
+              <button className="ghost small" onClick={() => makeBrief(true)} disabled={briefLoading}>
+                {briefLoading ? "Writing…" : "Regenerate"}
+              </button>
+            </div>
+          ) : (
+            <button className="ghost small brief-btn" onClick={() => makeBrief(false)} disabled={briefLoading}>
+              {briefLoading ? "Writing the brief…" : "Generate summary and interview questions"}
+            </button>
+          )}
+          {briefError && <div className="error">{briefError}</div>}
+        </>
+      )}
 
       <h3>Interviewers</h3>
       {canEdit && team.length > 0 ? (

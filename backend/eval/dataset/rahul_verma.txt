@@ -1,0 +1,5 @@
+Rahul Verma - Software Engineer
+rahul.verma@example.com | 9876501234 | Bengaluru
+
+3 years of experience building Java microservices.
+Skills: Java, Spring Boot, MySQL, Kafka, Docker, Git

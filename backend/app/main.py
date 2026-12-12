@@ -1,19 +1,39 @@
+import asyncio
+import contextlib
 import logging
+from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.exceptions import HTTPException
+from fastapi.responses import FileResponse
 
+from . import events
 from .config import settings
 from .db import Base, SessionLocal, engine, upgrade_schema
 from .models import Job
 from .realtime import hub
-from .routers import analytics, auth, candidates, jobs
+from .routers import analytics, auth, candidates, jobs, webhooks
 from .security import user_from_token
 
 logging.basicConfig(level=logging.INFO)
 
-app = FastAPI(title="HireLoop", version="1.0.0", description="Recruitment pipeline with AI resume parsing")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    # With Redis, board events come through pub/sub (from other API instances and the parsing
+    # worker), so each instance listens and forwards them to its own WebSocket viewers.
+    listener = asyncio.create_task(events.listen_forever()) if settings.redis_url else None
+    yield
+    if listener:
+        listener.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listener
+
+
+app = FastAPI(
+    title="HireLoop", version="2.0.0", description="Recruitment pipeline with AI resume parsing", lifespan=lifespan
+)
 
 app.add_middleware(
     CORSMiddleware,
@@ -30,11 +50,17 @@ app.include_router(auth.router)
 app.include_router(jobs.router)
 app.include_router(candidates.router)
 app.include_router(analytics.router)
+app.include_router(webhooks.router)
 
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "llm_parsing": bool(settings.gemini_api_key)}
+    return {
+        "status": "ok",
+        "llm_parsing": bool(settings.gemini_api_key),
+        "background_parsing": bool(settings.redis_url),
+        "email_intake": bool(settings.mailgun_signing_key),
+    }
 
 
 @app.websocket("/api/ws/jobs/{job_id}")
@@ -53,6 +79,8 @@ async def board_socket(ws: WebSocket, job_id: int, token: str = ""):
         await ws.close(code=status.WS_1008_POLICY_VIOLATION)
         return
 
+    # Presence ("2 viewing") is counted per server: viewers connected to another instance aren't
+    # included. Fine for a small team on one or two instances; documented as a known limitation.
     await hub.join(job_id, ws, user.id)
     await hub.broadcast(job_id, {"type": "presence", "viewers": hub.viewers(job_id), "joined": user.name})
     try:
@@ -63,3 +91,19 @@ async def board_socket(ws: WebSocket, job_id: int, token: str = ""):
     finally:
         await hub.leave(job_id, ws)
         await hub.broadcast(job_id, {"type": "presence", "viewers": hub.viewers(job_id)})
+
+
+# Single-image deploy: the same service also serves the built React app (STATIC_DIR), so there's
+# one URL, no CORS and no separate web server. Locally, Vite or the Nginx container does this instead.
+if settings.static_dir and Path(settings.static_dir).is_dir():
+    static_root = Path(settings.static_dir).resolve()
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def spa(full_path: str):
+        if full_path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = (static_root / full_path).resolve()
+        # Real files (JS, CSS, icons) are served as-is; anything else is a React Router page.
+        if full_path and candidate.is_file() and candidate.is_relative_to(static_root):
+            return FileResponse(candidate)
+        return FileResponse(static_root / "index.html")

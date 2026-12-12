@@ -1,0 +1,7 @@
+Arjun Mehta
+arjun.m@example.com
+020-2345-6789
+
+Backend developer. 1.5 years of experience.
+Built services on Postgres with FastAPI; containerised everything with Docker.
+Comfortable with Redis and Git.
