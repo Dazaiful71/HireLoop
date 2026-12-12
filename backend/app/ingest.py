@@ -94,6 +94,8 @@ def apply_parse(cand: Candidate, job: Job, parsed: ParsedResume, text: str) -> N
     cand.phone = parsed.phone
     cand.skills = parsed.skills
     cand.years_experience = parsed.years_experience
+    cand.cgpa = parsed.cgpa
+    cand.graduation_year = parsed.graduation_year
     cand.parsed_by = parsed.parsed_by
     cand.resume_text = text
     cand.match_score = score_match(parsed.skills, job.required_skills)

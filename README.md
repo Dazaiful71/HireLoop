@@ -49,6 +49,13 @@ success metrics and competitor comparison are in [docs/PRD.md](docs/PRD.md).
   Every counted skill shows the resume line that earned it, so the number can be checked, not just trusted.
 - **AI brief for interviewers.** A 3-sentence summary and 5 interview questions aimed at the
   candidate's skill gaps. Generated on demand and cached, so you only pay for briefs someone opens.
+- **Eligibility requirements.** A job can set a minimum CGPA, minimum experience, graduation years
+  and must-have items (internship, hackathon, a certification). Each candidate gets a checklist:
+  pass, fail, or unknown when the resume doesn't say. Cards show "Eligible", "Not eligible" or
+  "Check eligibility", and the board can be filtered by it. Guardrail: nobody is rejected
+  automatically. A misread CGPA would otherwise silently drop a good candidate, so missing
+  information is "check", not "fail", 4-point GPAs and percentages are never converted, and the
+  recruiter can correct any value and makes every decision.
 - **Measured parser accuracy.** `backend/eval` scores the parsers field by field on a labelled set
   of resumes; CI fails if the rule-based parser gets worse.
 

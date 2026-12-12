@@ -2,13 +2,21 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import events
 from ..db import get_db
 from ..models import Candidate, Job, User
 from ..parsing import canonical_skills
-from ..schemas import JobCreate, JobOut
+from ..schemas import JobCreate, JobOut, Requirements
 from ..security import get_current_user, require_role
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
+
+
+def _stored(req: Requirements | None) -> dict | None:
+    if req is None:
+        return None
+    data = req.model_dump()
+    return data if any(data.values()) else None  # all empty = no requirements
 
 
 def _to_out(job: Job, count: int) -> JobOut:
@@ -31,6 +39,7 @@ def create_job(data: JobCreate, db: Session = Depends(get_db), user: User = Depe
         department=data.department,
         location=data.location,
         required_skills=canonical_skills(data.required_skills),
+        requirements=_stored(data.requirements),
         created_by=user.id,
     )
     db.add(job)
@@ -55,5 +64,22 @@ def close_job(job_id: int, db: Session = Depends(get_db), _: User = Depends(requ
         raise HTTPException(status_code=404, detail="Job not found")
     job.status = "closed"
     db.commit()
+    count = db.scalar(select(func.count(Candidate.id)).where(Candidate.job_id == job_id)) or 0
+    return _to_out(job, count)
+
+
+@router.put("/{job_id}/requirements", response_model=JobOut)
+async def set_requirements(
+    job_id: int, data: Requirements, db: Session = Depends(get_db), user: User = Depends(require_role("admin", "recruiter"))
+):
+    """Change a job's eligibility rules. Eligibility is computed when candidates are read, so every
+    card updates at once; open boards are told to refresh."""
+    job = db.get(Job, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    job.requirements = _stored(data)
+    db.commit()
+    db.refresh(job)
+    await events.publish(job.id, {"type": "requirements_changed", "by": user.name})
     count = db.scalar(select(func.count(Candidate.id)).where(Candidate.job_id == job_id)) or 0
     return _to_out(job, count)

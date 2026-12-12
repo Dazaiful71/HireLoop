@@ -29,6 +29,8 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
         ...edit,
         skills: edit.skills.split(",").map((s) => s.trim()).filter(Boolean),
         years_experience: edit.years_experience === "" ? null : Number(edit.years_experience),
+        cgpa: edit.cgpa === "" ? null : Number(edit.cgpa),
+        graduation_year: edit.graduation_year === "" ? null : Number(edit.graduation_year),
       });
       onChange(updated);
       setEdit(null);
@@ -112,6 +114,25 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
             />
           </label>
           <label>
+            CGPA <small>(10-point scale)</small>
+            <input
+              type="number"
+              step="0.01"
+              min="0"
+              max="10"
+              value={edit.cgpa}
+              onChange={(e) => setEdit({ ...edit, cgpa: e.target.value })}
+            />
+          </label>
+          <label>
+            Graduation year
+            <input
+              type="number"
+              value={edit.graduation_year}
+              onChange={(e) => setEdit({ ...edit, graduation_year: e.target.value })}
+            />
+          </label>
+          <label>
             Skills
             <input value={edit.skills} onChange={(e) => setEdit({ ...edit, skills: e.target.value })} />
           </label>
@@ -144,9 +165,35 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
               <b>{cand.years_experience ?? "?"}</b> yrs exp.
             </div>
             <div>
+              <b>{cand.cgpa ?? "?"}</b> CGPA
+            </div>
+            <div>
+              <b>{cand.graduation_year ?? "?"}</b> grad.
+            </div>
+            <div>
               parsed by <b>{cand.parsed_by === "llm" ? "AI" : "rules"}</b>
             </div>
           </div>
+          {cand.eligibility && cand.eligibility.status !== "none" && cand.parse_status === "done" && (
+            <div className={`eligibility ${cand.eligibility.status}`}>
+              <b>
+                {{ eligible: "Meets all requirements", needs_review: "Check eligibility", not_eligible: "Doesn't meet the requirements" }[
+                  cand.eligibility.status
+                ]}
+              </b>
+              <ul>
+                {cand.eligibility.checks.map((c) => (
+                  <li key={c.requirement} className={c.result}>
+                    {{ pass: "✓", fail: "✗", unknown: "?" }[c.result]} {c.requirement}
+                    <span className="muted"> — {c.detail}</span>
+                  </li>
+                ))}
+              </ul>
+              {cand.eligibility.status !== "eligible" && canEdit && (
+                <div className="muted small">Wrong value? Use "Fix details" below. Nobody is rejected automatically.</div>
+              )}
+            </div>
+          )}
           <div className="chips">
             {cand.skills.map((s) => (
               <span key={s} className={`chip ${job.required_skills.includes(s) ? "hit" : ""}`}>
@@ -199,6 +246,8 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
                     email: cand.email || "",
                     phone: cand.phone || "",
                     years_experience: cand.years_experience ?? "",
+                    cgpa: cand.cgpa ?? "",
+                    graduation_year: cand.graduation_year ?? "",
                     skills: cand.skills.join(", "),
                   })
                 }

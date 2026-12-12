@@ -16,6 +16,7 @@ REJECTION_REASONS = (
     "salary expectations",
     "candidate withdrew",
     "position filled",
+    "doesn't meet requirements",
     "other",
 )
 
@@ -45,6 +46,9 @@ class Job(Base):
     department: Mapped[str] = mapped_column(String(80), default="")
     location: Mapped[str] = mapped_column(String(80), default="")
     required_skills: Mapped[list] = mapped_column(JSON, default=list)
+    # Eligibility rules (see requirements.py): min_cgpa, min_years, graduation_years, must_have.
+    # They flag candidates for the recruiter; they never reject anyone automatically.
+    requirements: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     status: Mapped[str] = mapped_column(String(20), default="open")
     created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
@@ -71,6 +75,8 @@ class Candidate(Base):
     phone: Mapped[str | None] = mapped_column(String(40), nullable=True)
     skills: Mapped[list] = mapped_column(JSON, default=list)
     years_experience: Mapped[float | None] = mapped_column(Float, nullable=True)
+    cgpa: Mapped[float | None] = mapped_column(Float, nullable=True)  # 10-point scale only
+    graduation_year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     match_score: Mapped[int] = mapped_column(Integer, default=0)
     stage: Mapped[str] = mapped_column(String(20), default="applied", index=True)
     parsed_by: Mapped[str] = mapped_column(String(20), default="rules")
@@ -103,6 +109,12 @@ class Candidate(Base):
     @property
     def has_brief(self) -> bool:
         return bool(self.ai_summary)
+
+    @property
+    def eligibility(self) -> dict:
+        from .requirements import evaluate
+
+        return evaluate(self.job.requirements if self.job else None, self)
 
     @property
     def feedback_author_ids(self) -> list[int]:

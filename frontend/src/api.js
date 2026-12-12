@@ -47,6 +47,7 @@ export const REJECTION_REASONS = [
   "salary expectations",
   "candidate withdrew",
   "position filled",
+  "doesn't meet requirements",
   "other",
 ];
 
@@ -66,6 +67,7 @@ export const api = {
   job: (id) => request(`/jobs/${id}`),
   createJob: (body) => request("/jobs", { method: "POST", body }),
   closeJob: (id) => request(`/jobs/${id}/close`, { method: "POST" }),
+  setRequirements: (id, body) => request(`/jobs/${id}/requirements`, { method: "PUT", body }),
 
   candidates: (jobId) => request(`/jobs/${jobId}/candidates`),
   candidate: (id) => request(`/candidates/${id}`),

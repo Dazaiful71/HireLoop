@@ -4,11 +4,33 @@ import { api, REJECTION_REASONS } from "../api";
 import { useAuth } from "../App";
 import { useBoardSocket } from "../useBoardSocket";
 import CandidatePanel from "../components/CandidatePanel";
+import RequirementsFields, { fromRequirements, summarize, toRequirements } from "../components/RequirementsFields";
 
 export const STAGES = ["applied", "screening", "interview", "offer", "hired", "rejected"];
 // Names the server uses for events that no team member triggered (see backend/app/ingest.py, tasks.py).
 const PARSER = "HireLoop parser";
 const EMAIL_INTAKE = "Email intake";
+
+const ELIGIBILITY = {
+  eligible: { label: "Eligible", cls: "elig-ok" },
+  needs_review: { label: "Check eligibility", cls: "elig-review" },
+  not_eligible: { label: "Not eligible", cls: "elig-no" },
+};
+
+function EligibilityBadge({ c }) {
+  const e = c.eligibility;
+  if (!e || e.status === "none" || c.parse_status !== "done") return null;
+  const { label, cls } = ELIGIBILITY[e.status];
+  const why = e.checks
+    .filter((x) => x.result !== "pass")
+    .map((x) => `${x.requirement}: ${x.detail}`)
+    .join("\n");
+  return (
+    <span className={`badge ${cls}`} title={why || "Meets every requirement"}>
+      {label}
+    </span>
+  );
+}
 
 function CardStatus({ c }) {
   if (c.parse_status === "pending") return <div className="muted small">Reading resume…</div>;
@@ -29,15 +51,20 @@ export default function Board() {
   const [rejecting, setRejecting] = useState(null); // candidate waiting for a rejection reason
   const [reason, setReason] = useState(REJECTION_REASONS[0]);
   const [panelVersion, setPanelVersion] = useState(0);
+  const [filter, setFilter] = useState("all"); // eligibility filter
+  const [editingReqs, setEditingReqs] = useState(null); // requirements form while editing
   const fileInput = useRef();
   const selectedRef = useRef(null);
   selectedRef.current = selected;
   const canEdit = user.role !== "interviewer";
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     api.job(jobId).then(setJob).catch((e) => setError(e.message));
     api.candidates(jobId).then(setCandidates).catch((e) => setError(e.message));
   }, [jobId]);
+  useEffect(() => {
+    reload();
+  }, [reload]);
 
   const flash = (msg) => {
     setToast(msg);
@@ -65,6 +92,10 @@ export default function Board() {
         setError((prev) => [prev, event.detail].filter(Boolean).join("\n"));
         return;
       }
+      if (event.type === "requirements_changed") {
+        reload(); // every card's eligibility may have changed
+        setPanelVersion((v) => v + 1);
+      }
       if (event.by === PARSER) return; // a card filling in after parsing is visible on its own
       if (event.by && event.by !== user.name) {
         const name = event.candidate?.name || "a candidate";
@@ -74,11 +105,12 @@ export default function Board() {
           candidate_updated: `${event.by} edited ${name}`,
           feedback_added: `${event.by} left feedback`,
           candidate_deleted: `${event.by} removed a candidate`,
+          requirements_changed: `${event.by} changed the requirements`,
         }[event.type];
         if (text) flash(text);
       }
     },
-    [user.name],
+    [user.name, reload],
   );
   const { status, viewers } = useBoardSocket(jobId, onEvent);
 
@@ -116,7 +148,24 @@ export default function Board() {
     setPanelVersion((v) => v + 1);
   };
 
+  const saveRequirements = async (e) => {
+    e.preventDefault();
+    try {
+      setJob(await api.setRequirements(jobId, toRequirements(editingReqs)));
+      setEditingReqs(null);
+      setCandidates(await api.candidates(jobId));
+      setPanelVersion((v) => v + 1);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
   if (!job) return <div className="muted">{error || "Loading…"}</div>;
+
+  const hasRequirements = summarize(job.requirements).length > 0;
+  const shown = candidates.filter(
+    (c) => filter === "all" || !hasRequirements || c.eligibility?.status === filter,
+  );
 
   return (
     <section>
@@ -150,11 +199,37 @@ export default function Board() {
         )}
       </div>
 
+      <div className="requirements-bar">
+        {hasRequirements ? (
+          <>
+            <span className="muted small">Requirements:</span>
+            {summarize(job.requirements).map((r) => (
+              <span key={r} className="chip">
+                {r}
+              </span>
+            ))}
+            <select className="filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="all">All candidates</option>
+              <option value="eligible">Eligible</option>
+              <option value="needs_review">Check eligibility</option>
+              <option value="not_eligible">Not eligible</option>
+            </select>
+          </>
+        ) : (
+          <span className="muted small">No eligibility requirements.</span>
+        )}
+        {canEdit && (
+          <button className="ghost small inline" onClick={() => setEditingReqs(fromRequirements(job.requirements))}>
+            {hasRequirements ? "Edit requirements" : "Add requirements"}
+          </button>
+        )}
+      </div>
+
       {error && <div className="error multiline">{error}</div>}
 
       <div className="board">
         {STAGES.map((stage) => {
-          const items = candidates.filter((c) => c.stage === stage);
+          const items = shown.filter((c) => c.stage === stage);
           return (
             <div
               key={stage}
@@ -198,6 +273,7 @@ export default function Board() {
                     )}
                   </div>
                   <CardStatus c={c} />
+                  <EligibilityBadge c={c} />
                   {c.source === "email" && <span className="badge email">via email</span>}
                   {c.interviewers.length > 0 && (
                     <div className="muted small">
@@ -264,6 +340,24 @@ export default function Board() {
             <div className="row">
               <button>Reject</button>
               <button type="button" className="ghost" onClick={() => setRejecting(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {editingReqs && (
+        <div className="modal-backdrop" onClick={() => setEditingReqs(null)}>
+          <form className="card modal" onClick={(e) => e.stopPropagation()} onSubmit={saveRequirements}>
+            <h2>Eligibility requirements</h2>
+            <small className="muted">
+              Candidates who clearly miss one are flagged "Not eligible"; missing information shows as "Check
+              eligibility". Nobody is rejected automatically. Leave a field empty for no requirement.
+            </small>
+            <RequirementsFields value={editingReqs} onChange={setEditingReqs} />
+            <div className="row">
+              <button>Save</button>
+              <button type="button" className="ghost" onClick={() => setEditingReqs(null)}>
                 Cancel
               </button>
             </div>

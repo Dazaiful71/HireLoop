@@ -176,3 +176,21 @@ main { padding: 24px 28px; max-width: 1500px; margin: 0 auto; }
 .brief p { margin: 0 0 8px; }
 .brief ol { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; }
 .brief-btn { margin-top: 0; }
+
+/* Eligibility requirements */
+.requirements-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: -6px 0 14px; }
+.requirements-bar .filter { width: auto; margin-left: 8px; padding: 5px 8px; font-size: 0.8rem; }
+button.small.inline { margin-top: 0; }
+.section-label { font-size: 0.85rem; font-weight: 700; margin-top: 4px; }
+.section-label small { font-weight: 400; color: var(--muted); }
+.badge.elig-ok { background: #e3f6ea; color: var(--ok); }
+.badge.elig-review { background: #fff4e0; color: var(--warn); }
+.badge.elig-no { background: #fdecec; color: var(--bad); }
+.eligibility { border-radius: 10px; padding: 10px 12px; margin: 10px 0; font-size: 0.85rem; border: 1px solid var(--line); }
+.eligibility.eligible { background: #f2fbf5; }
+.eligibility.needs_review { background: #fffaf0; }
+.eligibility.not_eligible { background: #fef5f5; }
+.eligibility ul { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 3px; }
+.eligibility li.pass { color: var(--ok); }
+.eligibility li.fail { color: var(--bad); }
+.eligibility li.unknown { color: var(--warn); }

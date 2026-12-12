@@ -2,12 +2,14 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
 import { useAuth } from "../App";
+import RequirementsFields, { EMPTY_REQUIREMENTS, summarize, toRequirements } from "../components/RequirementsFields";
 
 export default function Jobs() {
   const { user } = useAuth();
   const [jobs, setJobs] = useState([]);
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState({ title: "", department: "", location: "", skills: "" });
+  const [reqs, setReqs] = useState(EMPTY_REQUIREMENTS);
   const [error, setError] = useState("");
 
   const load = () => api.jobs().then(setJobs).catch((e) => setError(e.message));
@@ -24,8 +26,10 @@ export default function Jobs() {
         department: form.department,
         location: form.location,
         required_skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
+        requirements: toRequirements(reqs),
       });
       setForm({ title: "", department: "", location: "", skills: "" });
+      setReqs(EMPTY_REQUIREMENTS);
       setShowForm(false);
       load();
     } catch (err) {
@@ -64,6 +68,10 @@ export default function Jobs() {
               onChange={(e) => setForm({ ...form, skills: e.target.value })}
             />
           </label>
+          <div className="wide section-label">
+            Eligibility requirements <small>(optional: candidates who miss one are flagged, never auto-rejected)</small>
+          </div>
+          <RequirementsFields value={reqs} onChange={setReqs} />
           <button className="wide">Create job</button>
         </form>
       )}
@@ -83,6 +91,9 @@ export default function Jobs() {
                 </span>
               ))}
             </div>
+            {summarize(j.requirements).length > 0 && (
+              <div className="muted small">Requires: {summarize(j.requirements).join(" · ")}</div>
+            )}
             <div className="job-foot">
               <span>{j.candidate_count} candidates</span>
               <span className={`status ${j.status}`}>{j.status}</span>

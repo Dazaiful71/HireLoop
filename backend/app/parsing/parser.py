@@ -14,6 +14,7 @@ import httpx
 from pydantic import BaseModel, ValidationError, field_validator
 
 from ..config import settings
+from .academics import extract_cgpa, extract_graduation_year
 
 log = logging.getLogger(__name__)
 
@@ -88,7 +89,20 @@ class ParsedResume(BaseModel):
     phone: str | None = None
     skills: list[str] = []
     years_experience: float | None = None
+    cgpa: float | None = None
+    graduation_year: int | None = None
     parsed_by: str = "rules"
+
+    @field_validator("cgpa")
+    @classmethod
+    def ten_point_scale(cls, v: float | None) -> float | None:
+        # Anything outside 0-10 (a percentage, a misread number) is dropped rather than compared.
+        return v if v is not None and 0 < v <= 10 else None
+
+    @field_validator("graduation_year")
+    @classmethod
+    def plausible_year(cls, v: int | None) -> int | None:
+        return v if v is not None and 1950 <= v <= 2100 else None
 
     @field_validator("skills")
     @classmethod
@@ -142,6 +156,8 @@ def parse_with_rules(text: str) -> ParsedResume:
         phone=phone,
         skills=_skills_in_text(lowered),
         years_experience=max(years) if years else None,
+        cgpa=extract_cgpa(text),
+        graduation_year=extract_graduation_year(text),
         parsed_by="rules",
     )
 
@@ -149,7 +165,9 @@ def parse_with_rules(text: str) -> ParsedResume:
 LLM_PROMPT = """Extract the candidate profile from this resume. Reply with JSON only, no prose, using exactly
 these keys: "name" (string), "email" (string or null), "phone" (string or null),
 "skills" (array of short lowercase technical skill names), "years_experience" (number or null; total
-professional experience, 0 for students with only internships).
+professional experience, 0 for students with only internships), "cgpa" (number on a 10-point scale,
+or null if not stated or on another scale; never convert percentages), "graduation_year" (integer
+year the current or latest degree ends, or null).
 
 Resume:
 ---
@@ -185,6 +203,8 @@ def parse_resume(text: str) -> ParsedResume:
     # The regexes are very reliable for email/phone; fill any gaps the LLM left.
     llm.email = llm.email or rules.email
     llm.phone = llm.phone or rules.phone
+    llm.cgpa = llm.cgpa if llm.cgpa is not None else rules.cgpa
+    llm.graduation_year = llm.graduation_year or rules.graduation_year
     if llm.name in ("", "Unknown"):
         llm.name = rules.name
     return llm

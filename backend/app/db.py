@@ -33,7 +33,10 @@ _ADDED_COLUMNS = {
         "semantic_matches": "JSON",
         "ai_summary": "TEXT",
         "ai_questions": "JSON",
+        "cgpa": "FLOAT",
+        "graduation_year": "INTEGER",
     },
+    "jobs": {"requirements": "JSON"},
 }
 
 

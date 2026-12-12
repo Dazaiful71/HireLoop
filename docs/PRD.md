@@ -97,6 +97,10 @@ Every stage change is stored as an event, so funnel and time-in-stage metrics ar
   of it, and every counted skill shows the resume line that earned it. The similarity threshold is a
   setting (`SEMANTIC_THRESHOLD`) to be tuned against labelled examples, not a constant to trust.
 - **AI brief cost:** generated only when someone asks, then cached. No brief is invented on failure.
+- **Eligibility rules could silently exclude good candidates:** a parsing mistake (a semester SGPA read
+  as the CGPA, a missing line) must not reject anyone. So rules only flag; unknown is not failure;
+  4-point GPAs and percentages are not converted; recruiters can correct values; rejection stays a
+  human decision with a recorded reason ("doesn't meet requirements").
 - **Email intake is a public endpoint:** every request must carry a valid Mailgun signature, be
   recent (15 minutes) and have an unseen Message-Id.
 
@@ -109,6 +113,7 @@ Every stage change is stored as an event, so funnel and time-in-stage metrics ar
 | R13 | Email intake | Email to `jobs+<id>@domain` creates candidates from attachments; unsigned, stale or repeated requests add nothing |
 | R14 | Explainable semantic score | Each required skill shows matched / not matched and the resume line used as evidence |
 | R15 | AI brief | Summary + 5 questions focused on missing skills; cached; clear error when unavailable |
+| R17 | Eligibility requirements | Job can set min CGPA (10-point), min years, graduation years, must-have items; each candidate shows pass / fail / unknown per rule with the evidence; board filter by eligibility; missing information is "unknown", never "fail"; no automatic rejection; editing rules or a candidate's values updates every card |
 | R16 | Measured parsing quality | Field-level accuracy report; CI fails if the rule-based parser regresses |
 
 ## 9. What's next

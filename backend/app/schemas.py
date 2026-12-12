@@ -53,11 +53,49 @@ class UserBrief(BaseModel):
     name: str
 
 
+class Requirements(BaseModel):
+    """Eligibility rules for a job. Candidates who miss one are flagged, never auto-rejected."""
+
+    min_cgpa: float | None = Field(default=None, gt=0, le=10)
+    min_years: float | None = Field(default=None, ge=0, le=50)
+    graduation_years: list[int] = []
+    must_have: list[str] = []
+
+    @field_validator("graduation_years")
+    @classmethod
+    def valid_years(cls, v: list[int]) -> list[int]:
+        if any(not 1950 <= y <= 2100 for y in v):
+            raise ValueError("graduation years must be between 1950 and 2100")
+        return sorted(set(v))
+
+    @field_validator("must_have")
+    @classmethod
+    def clean_items(cls, v: list[str]) -> list[str]:
+        items = list(dict.fromkeys(" ".join(i.split()) for i in v if i and i.strip()))
+        if len(items) > 10:
+            raise ValueError("at most 10 must-have items")
+        if any(len(i) > 60 for i in items):
+            raise ValueError("must-have items must be 60 characters or fewer")
+        return items
+
+
+class EligibilityCheck(BaseModel):
+    requirement: str
+    result: str  # pass | fail | unknown
+    detail: str
+
+
+class Eligibility(BaseModel):
+    status: str  # none | eligible | needs_review | not_eligible
+    checks: list[EligibilityCheck] = []
+
+
 class JobCreate(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     department: str = ""
     location: str = ""
     required_skills: list[str] = []
+    requirements: Requirements | None = None
 
 
 class JobOut(JobCreate):
@@ -103,6 +141,9 @@ class CandidateOut(BaseModel):
     phone: str | None
     skills: list[str]
     years_experience: float | None
+    cgpa: float | None = None
+    graduation_year: int | None = None
+    eligibility: Eligibility | None = None
     match_score: int
     stage: str
     parsed_by: str
@@ -149,6 +190,8 @@ class CandidateUpdate(BaseModel):
     phone: str | None = None
     skills: list[str] | None = None
     years_experience: float | None = None
+    cgpa: float | None = Field(default=None, gt=0, le=10)
+    graduation_year: int | None = Field(default=None, ge=1950, le=2100)
 
 
 class StageMove(BaseModel):
