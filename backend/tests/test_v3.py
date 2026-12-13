@@ -462,9 +462,11 @@ def test_drive_link_forms_are_understood():
     assert downloads.direct_download_url("https://drive.google.com/open?id=1AbCdEfGhIjKlMnOp") == want
 
 
+_REAL_CLIENT = httpx.Client
+
+
 def _mock_client(monkeypatch, handler):
-    real = httpx.Client
-    monkeypatch.setattr(downloads.httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(handler), **kw))
+    monkeypatch.setattr(downloads.httpx, "Client", lambda **kw: _REAL_CLIENT(transport=httpx.MockTransport(handler), **kw))
 
 
 def test_download_follows_drive_redirects_only(monkeypatch):
