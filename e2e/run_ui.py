@@ -24,7 +24,7 @@ def step(name, fn):
         fn()
         print("PASS " + name)
     except Exception as exc:  # keep going so one failure doesn't hide the rest
-        print(f"FAIL {name}  ({str(exc).splitlines()[0][:300]})")
+        print(f"FAIL {name}  ({' | '.join(str(exc).splitlines()[:6])[:600]})")
         failures.append(name)
 
 
@@ -95,10 +95,15 @@ with sync_playwright() as p:
     step("candidate applies from a phone-sized screen and opens the status link", candidate_applies)
 
     def card_appears_live():
-        expect(page.get_by_text("Tanvi Deshmukh")).to_be_visible(timeout=60000)
+        card = page.locator(".cand-card", has_text="Tanvi Deshmukh")
+        expect(card).to_have_count(1, timeout=60000)  # exactly one card, not a duplicate
         page.screenshot(path=str(SHOTS / "board_after_apply.png"), full_page=True)
 
-    step("the new application appears on the open board without a reload", card_appears_live)
+    def toast_shown():
+        expect(page.locator(".toast", has_text="Tanvi Deshmukh applied online")).to_be_visible(timeout=5000)
+
+    step("the new application appears on the open board without a reload (one card)", card_appears_live)
+    step("the board says who applied", toast_shown)
     step("no JavaScript errors", lambda: not errors or (_ for _ in ()).throw(AssertionError("; ".join(errors))))
 
     def log_out():
