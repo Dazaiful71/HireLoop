@@ -7,12 +7,23 @@ The worker is a separate process with no WebSockets, so it reports results throu
 import logging
 from pathlib import Path
 
+from sqlalchemy.exc import IntegrityError
+
 from .config import settings
 from .db import SessionLocal
+from .downloads import DownloadError, download_resume
 from .events import publish_from_worker
-from .ingest import apply_parse, candidate_event, delete_file, duplicate_message, find_duplicate
+from .ingest import (
+    apply_parse,
+    candidate_event,
+    delete_file,
+    duplicate_message,
+    find_duplicate,
+    mark_without_resume,
+    store_file,
+)
 from .models import Candidate
-from .parsing import ExtractionError, extract_text, parse_resume
+from .parsing import ExtractionError, extract_text, file_kind, parse_resume
 
 log = logging.getLogger(__name__)
 
@@ -31,6 +42,19 @@ def process_candidate(candidate_id: int, publish=publish_from_worker) -> str:
         if cand is None or cand.parse_status != "pending":
             return "skipped"
         job = cand.job
+
+        if not cand.resume_file and cand.resume_url:
+            # An imported row with a resume link: fetch it here, off the API's request path.
+            try:
+                data, filename, content_type = download_resume(cand.resume_url)
+                file_kind(content_type, filename)
+                cand.resume_file = store_file(data, filename)
+            except (DownloadError, ExtractionError):
+                mark_without_resume(cand, job, "resume_download_failed")
+                db.commit()
+                db.refresh(cand)
+                publish(cand.job_id, candidate_event("candidate_updated", cand, WORKER))
+                return "no_resume"
 
         try:
             data = (Path(settings.upload_dir) / (cand.resume_file or "")).read_bytes()
@@ -55,7 +79,27 @@ def process_candidate(candidate_id: int, publish=publish_from_worker) -> str:
             return "duplicate"
 
         apply_parse(cand, job, parsed, text)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            # The unique (job, email) index caught a duplicate the check above couldn't see yet
+            # (the same person being parsed by another worker at the same moment).
+            db.rollback()
+            cand = db.get(Candidate, candidate_id)
+            job_id, stored = cand.job_id, cand.resume_file
+            db.delete(cand)
+            db.commit()
+            delete_file(stored)
+            publish(
+                job_id,
+                {
+                    "type": "upload_rejected",
+                    "candidate_id": candidate_id,
+                    "detail": "This person is already on this board (same email).",
+                    "by": WORKER,
+                },
+            )
+            return "duplicate"
         db.refresh(cand)
         publish(cand.job_id, candidate_event("candidate_updated", cand, WORKER))
         return "done"

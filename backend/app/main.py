@@ -3,6 +3,7 @@ import contextlib
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -13,8 +14,8 @@ from .config import settings
 from .db import Base, SessionLocal, engine, upgrade_schema
 from .models import Job
 from .realtime import hub
-from .routers import analytics, auth, candidates, jobs, webhooks
-from .security import user_from_token
+from .routers import analytics, auth, candidates, imports, jobs, public, webhooks
+from .security import SESSION_COOKIE, user_from_token
 
 logging.basicConfig(level=logging.INFO)
 
@@ -51,21 +52,59 @@ app.include_router(jobs.router)
 app.include_router(candidates.router)
 app.include_router(analytics.router)
 app.include_router(webhooks.router)
+app.include_router(public.router)
+app.include_router(imports.router)
+
+
+def _queue_status() -> dict:
+    """How many parsing workers are alive and how many resumes are waiting. If Redis is up but no
+    worker runs, uploads wait forever; this makes that visible."""
+    try:
+        from redis import Redis
+        from rq import Queue, Worker
+
+        conn = Redis.from_url(settings.redis_url, socket_connect_timeout=2, socket_timeout=2)
+        return {"workers": Worker.count(connection=conn), "waiting": Queue("parsing", connection=conn).count}
+    except Exception as exc:
+        return {"error": f"Redis unavailable: {exc.__class__.__name__}"}
 
 
 @app.get("/api/health")
 def health():
-    return {
+    info = {
         "status": "ok",
         "llm_parsing": bool(settings.gemini_api_key),
         "background_parsing": bool(settings.redis_url),
         "email_intake": bool(settings.mailgun_signing_key),
+        "worker_stuck_minutes": settings.worker_stuck_minutes,
     }
+    if settings.redis_url:
+        info["queue"] = _queue_status()
+    return info
+
+
+def _origin_allowed(ws: WebSocket) -> bool:
+    """Browsers send cookies with WebSocket handshakes even from other sites, so a page elsewhere
+    could open a board as the signed-in user ("cross-site WebSocket hijacking"). Only accept
+    handshakes from our own origin (or the configured dev origins). Non-browser clients send no Origin."""
+    origin = ws.headers.get("origin")
+    if not origin:
+        return True
+    allowed = {o.strip().rstrip("/") for o in settings.cors_origins.split(",") if o.strip()}
+    if origin.rstrip("/") in allowed:
+        return True
+    host = ws.headers.get("host", "")
+    return urlparse(origin).netloc == host
 
 
 @app.websocket("/api/ws/jobs/{job_id}")
 async def board_socket(ws: WebSocket, job_id: int, token: str = ""):
-    # Browsers can't set headers on WebSocket requests, so the JWT comes as a query parameter.
+    # The browser authenticates with its httpOnly session cookie, so no token appears in the URL
+    # (URLs end up in logs). A ?token= query parameter is still accepted for non-browser clients.
+    if not _origin_allowed(ws):
+        await ws.close(code=status.WS_1008_POLICY_VIOLATION)
+        return
+    token = token or ws.cookies.get(SESSION_COOKIE, "")
     db = SessionLocal()
     try:
         user = user_from_token(token, db)

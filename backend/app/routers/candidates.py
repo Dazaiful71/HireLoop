@@ -14,6 +14,7 @@ from ..ingest import IngestError, candidate_event, delete_file, ingest
 from ..models import Candidate, Feedback, Job, StageEvent, User
 from ..parsing import canonical_skills, parse_resume, score_match
 from ..parsing.insights import generate_brief
+from ..parsing.semantic import semantic_match
 from ..schemas import (
     CandidateBrief,
     CandidateDetail,
@@ -50,10 +51,25 @@ def _event(kind: str, cand: Candidate, by: User) -> dict:
     return candidate_event(kind, cand, by.name)
 
 
+def rank_key(cand: Candidate) -> tuple:
+    """Board order inside each column:
+    1. candidates with a usable score, best Fit score first (AI fit when available, else keyword);
+       ties go to the higher keyword score (exact name matches are the surest evidence), then to
+       whoever applied first;
+    2. "AI fit unavailable" candidates, so a failed AI call doesn't bury them among AI-scored people;
+    3. resumes still being read, or that couldn't be read."""
+    if cand.parse_status != "done":
+        group = 2
+    elif any(a["code"] == "ai_fit_unavailable" for a in cand.alerts):
+        group = 1
+    else:
+        group = 0
+    return (group, -cand.fit_score, -cand.match_score, cand.created_at)
+
+
 @router.get("/jobs/{job_id}/candidates", response_model=list[CandidateOut])
 def list_candidates(job_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    stmt = select(Candidate).where(Candidate.job_id == job_id).order_by(Candidate.match_score.desc())
-    return db.scalars(stmt).all()
+    return sorted(db.scalars(select(Candidate).where(Candidate.job_id == job_id)), key=rank_key)
 
 
 @router.post("/jobs/{job_id}/candidates", response_model=CandidateOut, status_code=201)
@@ -269,3 +285,24 @@ async def candidate_brief(
     db.refresh(cand)
     await events.publish(cand.job_id, _event("candidate_updated", cand, user))
     return brief
+
+
+@router.post("/candidates/{candidate_id}/rescore", response_model=CandidateOut)
+async def rescore(
+    candidate_id: int, db: Session = Depends(get_db), user: User = Depends(require_role("admin", "recruiter"))
+):
+    """Retry the AI fit score after it failed (Gemini down, quota hit) so the candidate is ranked
+    with everyone else instead of by keyword score."""
+    cand = _get_candidate(db, candidate_id)
+    if not settings.gemini_api_key:
+        raise HTTPException(status_code=503, detail="AI scoring needs GEMINI_API_KEY to be set on the server")
+    if cand.parse_status != "done" or not cand.resume_text:
+        raise HTTPException(status_code=409, detail="This resume hasn't been read yet")
+    score, matches = await run_in_threadpool(semantic_match, cand.resume_text, cand.skills, cand.job.required_skills)
+    if score is None:
+        raise HTTPException(status_code=502, detail="AI scoring is still unavailable. Try again in a few minutes.")
+    cand.semantic_score, cand.semantic_matches = score, matches
+    db.commit()
+    db.refresh(cand)
+    await events.publish(cand.job_id, _event("candidate_updated", cand, user))
+    return cand

@@ -8,6 +8,7 @@ as evidence, so a recruiter can see *why* the score is what it is instead of tru
 """
 
 import logging
+import time
 
 from ..config import settings
 from . import gemini
@@ -15,6 +16,7 @@ from .parser import canonical_skills
 
 log = logging.getLogger(__name__)
 
+RETRY_DELAY_SECONDS = 1.0
 MAX_LINES = 80  # cost/latency guard: a resume rarely needs more lines than this to show its skills
 MIN_LINE_CHARS = 12  # skip headings, dates and lone words; they match everything a little
 
@@ -45,10 +47,16 @@ def semantic_match(
     lines = _evidence_lines(resume_text)
 
     if missing and lines:
-        try:
-            vectors = gemini.embed(missing + lines)
-        except Exception as exc:  # network, quota, bad response: the keyword score still stands
-            log.warning("Semantic scoring failed, keeping keyword score only: %s", exc)
+        vectors = None
+        for attempt in range(2):  # one automatic retry: most failures are a brief network or quota blip
+            try:
+                vectors = gemini.embed(missing + lines)
+                break
+            except Exception as exc:  # network, quota, bad response: the keyword score still stands
+                log.warning("Semantic scoring attempt %s failed: %s", attempt + 1, exc)
+                if attempt == 0:
+                    time.sleep(RETRY_DELAY_SECONDS)
+        if vectors is None:
             return None, None
         skill_vecs, line_vecs = vectors[: len(missing)], vectors[len(missing) :]
         for skill, svec in zip(missing, skill_vecs):

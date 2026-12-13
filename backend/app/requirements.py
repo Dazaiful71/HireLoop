@@ -53,13 +53,23 @@ def evaluate(requirements: dict | None, cand) -> dict:
     req = requirements or {}
     checks: list[dict] = []
 
+    typed_cgpa = getattr(cand, "typed_cgpa", None)
+    typed_year = getattr(cand, "typed_graduation_year", None)
+    typed_items = getattr(cand, "typed_must_haves", None)
+
     min_cgpa = req.get("min_cgpa")
     if min_cgpa is not None:
-        if cand.cgpa is None:
-            checks.append(_check(f"CGPA ≥ {min_cgpa:g}", "unknown", "No CGPA on a 10-point scale found"))
+        label = f"CGPA ≥ {min_cgpa:g}"
+        cgpa = typed_cgpa if typed_cgpa is not None else cand.cgpa
+        if cgpa is None:
+            checks.append(_check(label, "unknown", "No CGPA on a 10-point scale found"))
+        elif typed_cgpa is not None and cand.cgpa is not None and abs(typed_cgpa - cand.cgpa) > 0.05:
+            # Typed values are clean but unverified: when the resume disagrees, a person checks.
+            checks.append(_check(label, "unknown", f"Typed {typed_cgpa:g}, resume says {cand.cgpa:g}"))
         else:
-            result = "pass" if cand.cgpa >= min_cgpa else "fail"
-            checks.append(_check(f"CGPA ≥ {min_cgpa:g}", result, f"CGPA {cand.cgpa:g}"))
+            result = "pass" if cgpa >= min_cgpa else "fail"
+            suffix = " (typed)" if typed_cgpa is not None else ""
+            checks.append(_check(label, result, f"CGPA {cgpa:g}{suffix}"))
 
     min_years = req.get("min_years")
     if min_years is not None:
@@ -73,19 +83,28 @@ def evaluate(requirements: dict | None, cand) -> dict:
     years = req.get("graduation_years") or []
     if years:
         label = "Graduating " + " / ".join(str(y) for y in years)
-        if cand.graduation_year is None:
+        year = typed_year if typed_year is not None else cand.graduation_year
+        if year is None:
             checks.append(_check(label, "unknown", "Graduation year not found"))
+        elif typed_year is not None and cand.graduation_year is not None and typed_year != cand.graduation_year:
+            checks.append(_check(label, "unknown", f"Typed {typed_year}, resume says {cand.graduation_year}"))
         else:
-            result = "pass" if cand.graduation_year in years else "fail"
-            checks.append(_check(label, result, f"Graduates {cand.graduation_year}"))
+            result = "pass" if year in years else "fail"
+            checks.append(_check(label, result, f"Graduates {year}"))
 
+    declared = {_norm_item(i) for i in typed_items} if typed_items is not None else None
     for item in req.get("must_have") or []:
         evidence = find_evidence(item, cand.resume_text or "")
-        # Not finding a word is weaker evidence than a CGPA below the cutoff: the resume may say it
-        # differently. So a missing must-have is "unknown" (look at it), never "fail".
         if evidence:
             checks.append(_check(f"Has: {item}", "pass", evidence))
+        elif declared is not None and _norm_item(item) in declared:
+            checks.append(_check(f"Has: {item}", "pass", "Declared by the candidate; not found on the resume"))
+        elif declared is not None:
+            # The candidate was asked and said no: a clear answer, unlike a resume that's silent.
+            checks.append(_check(f"Has: {item}", "fail", "Candidate said they don't have this"))
         else:
+            # Not finding a word is weaker evidence than a CGPA below the cutoff: the resume may say it
+            # differently. So a missing must-have is "unknown" (look at it), never "fail".
             checks.append(_check(f"Has: {item}", "unknown", "Not mentioned on the resume"))
 
     if not checks or cand.parse_status != "done":

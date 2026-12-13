@@ -79,6 +79,11 @@ class Requirements(BaseModel):
         return items
 
 
+class Alert(BaseModel):
+    code: str
+    message: str
+
+
 class EligibilityCheck(BaseModel):
     requirement: str
     result: str  # pass | fail | unknown
@@ -94,8 +99,20 @@ class JobCreate(BaseModel):
     title: str = Field(min_length=1, max_length=160)
     department: str = ""
     location: str = ""
+    description: str = Field(default="", max_length=5000)
     required_skills: list[str] = []
     requirements: Requirements | None = None
+    accepting_applications: bool = True
+
+
+class JobUpdate(BaseModel):
+    """Fields a recruiter can change after creating a job (rules have their own endpoint)."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=160)
+    department: str | None = None
+    location: str | None = None
+    description: str | None = Field(default=None, max_length=5000)
+    accepting_applications: bool | None = None
 
 
 class JobOut(JobCreate):
@@ -143,7 +160,14 @@ class CandidateOut(BaseModel):
     years_experience: float | None
     cgpa: float | None = None
     graduation_year: int | None = None
+    typed_cgpa: float | None = None
+    typed_graduation_year: int | None = None
+    typed_must_haves: list[str] | None = None
     eligibility: Eligibility | None = None
+    alerts: list[Alert] = []
+    fit_score: int = 0
+    fit_source: str = "keyword"
+    reference: str = ""
     match_score: int
     stage: str
     parsed_by: str

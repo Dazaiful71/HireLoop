@@ -29,6 +29,12 @@ class Settings(BaseSettings):
     # Optional: Mailgun "webhook signing key". Turns on email intake (jobs+<job id>@your-domain).
     mailgun_signing_key: str | None = None
 
+    # Login cookie. Secure=True means browsers only send it over HTTPS (and to http://localhost,
+    # which browsers treat as secure), never over plain HTTP to other hosts.
+    cookie_secure: bool = True
+    # A card still "Reading resume..." after this long most likely means no worker is running.
+    worker_stuck_minutes: int = 5
+
     # Optional: folder holding the built React app. Set in the single-image deploy (Dockerfile at
     # the repo root) so one service serves both the API and the frontend.
     static_dir: str | None = None
