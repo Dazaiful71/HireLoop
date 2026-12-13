@@ -539,9 +539,13 @@ def test_rate_limit_uses_the_address_our_proxy_saw():
 
     assert client_ip(req("203.0.113.7")) == "203.0.113.7"
     assert client_ip(req("1.2.3.4, 203.0.113.7")) == "203.0.113.7"  # left entry was sent by the visitor
+    # Render adds its own internal hop after the visitor's address: skip it.
+    assert client_ip(req("1.2.3.4, 203.0.113.7, 10.25.32.5")) == "203.0.113.7"
+    assert client_ip(req("not-an-ip, 10.0.0.9")) == "10.0.0.9"  # all internal (LAN install)
     assert client_ip(req("")) == "172.18.0.5"
 
 
 def test_health_shows_the_callers_address_for_proxy_checks(client):
-    body = client.get("/api/health", headers={"X-Forwarded-For": "203.0.113.9"}).json()
+    body = client.get("/api/health", headers={"X-Forwarded-For": "203.0.113.9, 10.25.32.5"}).json()
     assert body["your_address"] == "203.0.113.9"
+    assert body["forwarded_for"] == "203.0.113.9, 10.25.32.5"
