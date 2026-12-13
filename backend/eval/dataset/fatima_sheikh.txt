@@ -1,0 +1,6 @@
+Fatima Sheikh
+fatima.sheikh@example.com
++91 99000 88877
+
+Full stack engineer with 2 years of experience.
+Stack: Vue.js, Node, Express, MongoDB, Docker

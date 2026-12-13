@@ -1,13 +1,22 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db import get_db
 from ..models import User
-from ..realtime import hub
+from .. import events
 from ..schemas import Token, UserBrief, UserCreate, UserOut, UserUpdate
-from ..security import create_token, get_current_user, hash_password, require_role, verify_password
+from ..ratelimit import client_ip, enforce
+from ..security import (
+    clear_session_cookie,
+    create_token,
+    get_current_user,
+    hash_password,
+    require_role,
+    set_session_cookie,
+    verify_password,
+)
 
 router = APIRouter(prefix="/api", tags=["auth"])
 
@@ -31,13 +40,29 @@ def register_first_admin(data: UserCreate, db: Session = Depends(get_db)):
 
 
 @router.post("/auth/login", response_model=Token)
-def login(form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)):
+def login(
+    request: Request, response: Response, form: OAuth2PasswordRequestForm = Depends(), db: Session = Depends(get_db)
+):
+    # Brute-force protection: per address (one attacker, many accounts) and per account (many
+    # addresses, one account). Successful logins count too, which keeps the logic simple.
+    message = "Too many sign-in attempts. Please wait a few minutes and try again."
+    enforce(f"login-ip:{client_ip(request)}", limit=30, window=300, message=message)
+    enforce(f"login-account:{form.username.lower()}", limit=10, window=900, message=message)
+
     user = db.scalar(select(User).where(User.email == form.username.lower()))
     if not user or not verify_password(form.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Wrong email or password")
     if not user.active:
         raise HTTPException(status_code=403, detail="This account has been deactivated. Ask your admin.")
-    return Token(access_token=create_token(user))
+    token = create_token(user)
+    set_session_cookie(response, token)
+    # The token is also returned for API clients; the browser app ignores it and relies on the cookie.
+    return Token(access_token=token)
+
+
+@router.post("/auth/logout", status_code=204)
+def logout(response: Response):
+    clear_session_cookie(response)
 
 
 @router.get("/auth/me", response_model=UserOut)
@@ -85,5 +110,5 @@ async def update_user(
     db.commit()
     db.refresh(target)
     if not target.active:
-        await hub.disconnect_user(target.id)
+        await events.disconnect_user(target.id)
     return target

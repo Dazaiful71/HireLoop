@@ -25,7 +25,37 @@ def get_db():
 _ADDED_COLUMNS = {
     "users": {"active": "BOOLEAN NOT NULL DEFAULT TRUE"},
     "stage_events": {"reason": "VARCHAR(40)"},
+    "candidates": {
+        "source": "VARCHAR(20) NOT NULL DEFAULT 'upload'",
+        "parse_status": "VARCHAR(20) NOT NULL DEFAULT 'done'",
+        "parse_error": "TEXT",
+        "semantic_score": "INTEGER",
+        "semantic_matches": "JSON",
+        "ai_summary": "TEXT",
+        "ai_questions": "JSON",
+        "cgpa": "FLOAT",
+        "graduation_year": "INTEGER",
+        "typed_cgpa": "FLOAT",
+        "typed_graduation_year": "INTEGER",
+        "typed_must_haves": "JSON",
+        "status_token": "VARCHAR(64)",
+        "consent_at": "TIMESTAMP",
+        "resume_url": "VARCHAR(500)",
+        "warnings": "JSON",
+    },
+    "jobs": {
+        "requirements": "JSON",
+        "description": "TEXT NOT NULL DEFAULT ''",
+        "accepting_applications": "BOOLEAN NOT NULL DEFAULT TRUE",
+    },
 }
+
+# Indexes added after a table already existed. Created only if missing; if old data breaks a unique
+# index (two candidates with the same email on one job), startup logs it instead of failing.
+_ADDED_INDEXES = [
+    "CREATE UNIQUE INDEX IF NOT EXISTS uq_candidates_job_email ON candidates (job_id, email)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ix_candidates_status_token ON candidates (status_token)",
+]
 
 
 def upgrade_schema() -> None:
@@ -40,3 +70,11 @@ def upgrade_schema() -> None:
             for name, ddl in columns.items():
                 if name not in existing:
                     conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}"))
+    for statement in _ADDED_INDEXES:
+        try:
+            with engine.begin() as conn:
+                conn.execute(text(statement))
+        except Exception as exc:  # e.g. existing duplicates block a unique index
+            import logging
+
+            logging.getLogger(__name__).warning("Could not create index (%s): %s", statement, exc)

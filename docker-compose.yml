@@ -12,17 +12,45 @@ services:
       interval: 5s
       retries: 10
 
+  # Parsing queue (RQ) + pub/sub for live board events.
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
   backend:
     build: ./backend
-    environment:
+    environment: &backend-env
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-hireloop}:${POSTGRES_PASSWORD}@db:5432/hireloop
+      REDIS_URL: redis://redis:6379/0
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      MAILGUN_SIGNING_KEY: ${MAILGUN_SIGNING_KEY:-}
       CORS_ORIGINS: http://localhost:8080
+      # The session cookie is Secure; browsers allow that on localhost. Set false to use a LAN IP over HTTP.
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
     volumes:
       - uploads:/data/uploads
     depends_on:
       db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+  # Background parser: OCR, LLM parsing and embeddings, off the API's request path.
+  # Scale with: docker compose up --scale worker=3
+  worker:
+    build: ./backend
+    command: rq worker parsing --url redis://redis:6379/0
+    environment: *backend-env
+    volumes:
+      - uploads:/data/uploads # reads the files the API stored
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
         condition: service_healthy
 
   frontend:

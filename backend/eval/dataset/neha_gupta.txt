@@ -1,0 +1,6 @@
+Contact: neha.gupta@example.com
+Neha Gupta
++91-98200-11223
+
+Frontend developer with 2 years of professional experience.
+Tech: React, TypeScript, Next.js, Figma, Git

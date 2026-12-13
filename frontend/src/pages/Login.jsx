@@ -33,7 +33,10 @@ export default function Login() {
     <div className="auth-page">
       <form className="card auth-card" onSubmit={submit}>
         <div className="brand big">
-          Hire<span>Loop</span>
+          <span className="brand-mark">H</span>
+          <span>
+            Hire<span className="brand-accent">Loop</span>
+          </span>
         </div>
         <p className="muted">
           {needsSetup ? "Create the admin account for your workspace." : "Sign in to your hiring workspace."}

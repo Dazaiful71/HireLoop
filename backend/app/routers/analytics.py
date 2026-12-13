@@ -67,6 +67,12 @@ def job_metrics(db: Session, job_id: int) -> dict:
         if last and last.from_stage:
             rejected_from[last.from_stage] += 1
 
+    # Eligibility against the job's requirements (only meaningful when the job has some).
+    eligibility: dict[str, int] = defaultdict(int)
+    if (db.get(Job, job_id).requirements or {}):
+        for c in candidates:
+            eligibility[c.eligibility["status"]] += 1
+
     applied = funnel[0]["count"]
     hired_count = funnel[-1]["count"]
     return {
@@ -79,6 +85,7 @@ def job_metrics(db: Session, job_id: int) -> dict:
         "conversion_rate": round(100 * hired_count / applied, 1) if applied else 0.0,
         "rejection_reasons": {r: n for r, n in reasons.items() if n},
         "rejected_from_stage": dict(rejected_from),
+        "eligibility": dict(eligibility),
     }
 
 

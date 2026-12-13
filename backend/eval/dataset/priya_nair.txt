@@ -1,0 +1,5 @@
+PRIYA NAIR
+priya.nair@example.com | (415) 555-0199
+
+Machine learning engineer with 7 years of experience in NLP and LLMs.
+Skills: Python, PyTorch, TensorFlow, Hugging Face, LangChain, RAG, AWS

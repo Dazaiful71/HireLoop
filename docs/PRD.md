@@ -1,6 +1,6 @@
 # HireLoop: Product Requirements Document
 
-**Status:** v1 shipped · **Owner:** Soham Jadhav
+**Status:** v2 built (queue, email intake, AI fit score, AI brief, accuracy check) · **Owner:** Soham Jadhav
 
 ## 1. Problem
 
@@ -93,8 +93,45 @@ Every stage change is stored as an event, so funnel and time-in-stage metrics ar
 - **Bias from keyword scoring:** the score ranks, it never rejects; humans make every stage decision.
 - **Personal data in resumes:** role-based access, hashed passwords, JWT auth; uploaded files are not public.
 
-## 8. What's next
+- **AI fit score can be wrong in both directions:** it is shown next to the keyword score, never instead
+  of it, and every counted skill shows the resume line that earned it. The similarity threshold is a
+  setting (`SEMANTIC_THRESHOLD`) to be tuned against labelled examples, not a constant to trust.
+- **AI brief cost:** generated only when someone asks, then cached. No brief is invented on failure.
+- **Eligibility rules could silently exclude good candidates:** a parsing mistake (a semester SGPA read
+  as the CGPA, a missing line) must not reject anyone. So rules only flag; unknown is not failure;
+  4-point GPAs and percentages are not converted; recruiters can correct values; rejection stays a
+  human decision with a recorded reason ("doesn't meet requirements").
+- **Email intake is a public endpoint:** every request must carry a valid Mailgun signature, be
+  recent (15 minutes) and have an unseen Message-Id.
 
-1. Deploy a hosted demo and run a pilot with a college placement cell.
-2. Track the success metrics above for two hiring rounds.
-3. Based on pilot feedback, decide between email integration and better parsing for scanned resumes.
+## 8. v2 requirements
+
+| # | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| R11 | Uploads never wait for parsing | With Redis, upload returns a pending card at once (202); the card fills in live; failures show on the card |
+| R12 | More than one API server | A change made through server A reaches viewers connected to server B (Redis pub/sub) |
+| R13 | Email intake | Email to `jobs+<id>@domain` creates candidates from attachments; unsigned, stale or repeated requests add nothing |
+| R14 | Explainable semantic score | Each required skill shows matched / not matched and the resume line used as evidence |
+| R15 | AI brief | Summary + 5 questions focused on missing skills; cached; clear error when unavailable |
+| R17 | Eligibility requirements | Job can set min CGPA (10-point), min years, graduation years, must-have items; each candidate shows pass / fail / unknown per rule with the evidence; board filter by eligibility; missing information is "unknown", never "fail"; no automatic rejection; editing rules or a candidate's values updates every card |
+| R16 | Measured parsing quality | Field-level accuracy report; CI fails if the rule-based parser regresses |
+
+## 9. v3 requirements
+
+| # | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| R18 | Candidates apply themselves | Public page per job; typed name, email, CGPA, year, must-haves + PDF; consent required; reference number and private status link; duplicate email refused, or replaces the resume if nobody has reviewed it; page can be closed per job |
+| R19 | Warn, don't block | Applicants see which requirements their answers miss before and after submitting, and can still apply |
+| R20 | Typed values with a check | Eligibility uses typed values first; a different value on the resume shows a mismatch alert and makes the rule "unknown" |
+| R21 | Import a Google Form sheet | CSV preview before import (ready / duplicate / skipped with reason); column mapping; Drive links downloaded safely; optional ZIP matched by email or name |
+| R22 | Scanned PDFs | A PDF without text is read with OCR |
+| R23 | Rank by AI fit | Sort by AI fit, falling back to keyword score; a failed AI call is labelled, ranked separately and can be retried; threshold chosen with a precision/recall report |
+| R24 | Stuck queue is visible | Board warns when no worker is running; old pending cards say so |
+| R25 | Security hardening | httpOnly cookie + CSRF header; login and apply rate limits; WebSocket origin check, no token in URL; unique (job, email); hidden-instruction flag; Drive allowlist |
+
+## 10. What's next
+
+1. Deploy the hosted demo (render.yaml) and run a pilot with a college placement cell.
+2. Track the success metrics above for two hiring rounds; run the `--llm` accuracy comparison on
+   real (anonymised) resumes to decide whether LLM parsing is worth its cost.
+3. Move uploaded files to object storage (S3) so they survive redeploys and are shared by every server.

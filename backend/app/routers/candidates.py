@@ -1,19 +1,22 @@
 import re
-import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from .. import events
 from ..config import settings
 from ..db import get_db
+from ..ingest import IngestError, candidate_event, delete_file, ingest
 from ..models import Candidate, Feedback, Job, StageEvent, User
-from ..parsing import ExtractionError, canonical_skills, extract_text, parse_resume, score_match
-from ..realtime import hub
+from ..parsing import canonical_skills, parse_resume, score_match
+from ..parsing.insights import generate_brief
+from ..parsing.semantic import semantic_match
 from ..schemas import (
+    CandidateBrief,
     CandidateDetail,
     CandidateOut,
     CandidateUpdate,
@@ -44,91 +47,53 @@ def _get_candidate(db: Session, candidate_id: int) -> Candidate:
     return cand
 
 
-def _phone_key(phone: str | None) -> str | None:
-    digits = re.sub(r"\D", "", phone or "")
-    return digits[-10:] if len(digits) >= 10 else None  # ignore country code / formatting
-
-
-def _find_duplicate(db: Session, job_id: int, email: str | None, phone: str | None, text: str) -> tuple[Candidate, str] | None:
-    """The same person often arrives twice (re-sent resume, two sources, dragged in twice)."""
-    email = (email or "").strip().lower()
-    phone = _phone_key(phone)
-    for other in db.scalars(select(Candidate).where(Candidate.job_id == job_id)):
-        if email and (other.email or "").strip().lower() == email:
-            return other, "same email"
-        if phone and _phone_key(other.phone) == phone:
-            return other, "same phone number"
-        if text and other.resume_text == text:
-            return other, "identical resume"
-    return None
-
-
 def _event(kind: str, cand: Candidate, by: User) -> dict:
-    return {"type": kind, "candidate": CandidateOut.model_validate(cand).model_dump(mode="json"), "by": by.name}
+    return candidate_event(kind, cand, by.name)
+
+
+def rank_key(cand: Candidate) -> tuple:
+    """Board order inside each column:
+    1. candidates with a usable score, best Fit score first (AI fit when available, else keyword);
+       ties go to the higher keyword score (exact name matches are the surest evidence), then to
+       whoever applied first;
+    2. "AI fit unavailable" candidates, so a failed AI call doesn't bury them among AI-scored people;
+    3. resumes still being read, or that couldn't be read."""
+    if cand.parse_status != "done":
+        group = 2
+    elif any(a["code"] == "ai_fit_unavailable" for a in cand.alerts):
+        group = 1
+    else:
+        group = 0
+    return (group, -cand.fit_score, -cand.match_score, cand.created_at)
 
 
 @router.get("/jobs/{job_id}/candidates", response_model=list[CandidateOut])
 def list_candidates(job_id: int, db: Session = Depends(get_db), _: User = Depends(get_current_user)):
-    stmt = select(Candidate).where(Candidate.job_id == job_id).order_by(Candidate.match_score.desc())
-    return db.scalars(stmt).all()
+    return sorted(db.scalars(select(Candidate).where(Candidate.job_id == job_id)), key=rank_key)
 
 
 @router.post("/jobs/{job_id}/candidates", response_model=CandidateOut, status_code=201)
 async def upload_resume(
     job_id: int,
+    response: Response,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(require_role("admin", "recruiter")),
 ):
+    """201 with the parsed candidate, or 202 with a "pending" card when parsing is queued
+    (REDIS_URL set); the board then updates live when the worker finishes."""
     job = db.get(Job, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.status != "open":
-        raise HTTPException(status_code=400, detail="This job is closed")
-
     data = await file.read()
-    if len(data) > settings.max_upload_mb * 1024 * 1024:
-        raise HTTPException(status_code=413, detail=f"File is larger than {settings.max_upload_mb} MB")
-    # OCR and the LLM call are slow, blocking work (up to ~30 s). Run them in a worker thread:
-    # done inline they froze the whole server, so every live board stopped updating during uploads.
     try:
-        text = await run_in_threadpool(extract_text, data, file.content_type or "", file.filename or "")
-    except ExtractionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-    parsed = await run_in_threadpool(parse_resume, text)
-
-    duplicate = _find_duplicate(db, job_id, parsed.email, parsed.phone, text)
-    if duplicate:
-        other, why = duplicate
-        raise HTTPException(
-            status_code=409,
-            detail=f"{other.name} is already on this board ({why}). Open their card to update it instead.",
+        cand, queued = await ingest(
+            db, job, data, file.filename or "", file.content_type or "", user, parse_fn=parse_resume
         )
-
-    upload_dir = Path(settings.upload_dir)
-    upload_dir.mkdir(parents=True, exist_ok=True)
-    stored_name = f"{uuid.uuid4().hex}{Path(file.filename or '').suffix.lower()}"
-    (upload_dir / stored_name).write_bytes(data)
-
-    cand = Candidate(
-        job_id=job_id,
-        name=parsed.name,
-        email=parsed.email,
-        phone=parsed.phone,
-        skills=parsed.skills,
-        years_experience=parsed.years_experience,
-        match_score=score_match(parsed.skills, job.required_skills),
-        parsed_by=parsed.parsed_by,
-        resume_file=stored_name,
-        resume_text=text,
-    )
-    db.add(cand)
-    db.flush()
-    db.add(StageEvent(candidate_id=cand.id, from_stage=None, to_stage="applied", changed_by=user.id))
-    db.commit()
-    db.refresh(cand)
-    await hub.broadcast(job_id, _event("candidate_added", cand, user))
+    except IngestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail)
+    if queued:
+        response.status_code = 202
     return cand
 
 
@@ -158,7 +123,13 @@ def get_candidate(candidate_id: int, db: Session = Depends(get_db), user: User =
         reason = last.reason if last else None
     base = CandidateOut.model_validate(cand).model_dump()
     return CandidateDetail(
-        **base, resume_text=cand.resume_text, feedback=feedback, feedback_hidden=hidden, rejection_reason=reason
+        **base,
+        resume_text=cand.resume_text,
+        feedback=feedback,
+        feedback_hidden=hidden,
+        rejection_reason=reason,
+        ai_summary=cand.ai_summary,
+        ai_questions=cand.ai_questions,
     )
 
 
@@ -190,7 +161,7 @@ async def assign_interviewers(
     cand.interviewers = list(people)
     db.commit()
     db.refresh(cand)
-    await hub.broadcast(cand.job_id, _event("candidate_updated", cand, user))
+    await events.publish(cand.job_id, _event("candidate_updated", cand, user))
     return cand
 
 
@@ -224,7 +195,7 @@ async def update_candidate(
         cand.match_score = score_match(cand.skills, cand.job.required_skills)
     db.commit()
     db.refresh(cand)
-    await hub.broadcast(cand.job_id, _event("candidate_updated", cand, user))
+    await events.publish(cand.job_id, _event("candidate_updated", cand, user))
     return cand
 
 
@@ -246,7 +217,7 @@ async def move_stage(
     cand.stage = move.stage
     db.commit()
     db.refresh(cand)
-    await hub.broadcast(cand.job_id, _event("candidate_moved", cand, user))
+    await events.publish(cand.job_id, _event("candidate_moved", cand, user))
     return cand
 
 
@@ -263,7 +234,7 @@ async def add_feedback(
     db.commit()
     db.refresh(fb)
     db.refresh(cand)
-    await hub.broadcast(cand.job_id, _event("feedback_added", cand, user))
+    await events.publish(cand.job_id, _event("feedback_added", cand, user))
     return FeedbackOut(id=fb.id, rating=fb.rating, comment=fb.comment, author_name=user.name, created_at=fb.created_at)
 
 
@@ -273,8 +244,65 @@ async def delete_candidate(
 ):
     cand = _get_candidate(db, candidate_id)
     job_id = cand.job_id
-    if cand.resume_file:
-        (Path(settings.upload_dir) / cand.resume_file).unlink(missing_ok=True)
+    stored = cand.resume_file
     db.delete(cand)
     db.commit()
-    await hub.broadcast(job_id, {"type": "candidate_deleted", "candidate_id": candidate_id, "by": user.name})
+    delete_file(stored)
+    await events.publish(job_id, {"type": "candidate_deleted", "candidate_id": candidate_id, "by": user.name})
+
+
+@router.post("/candidates/{candidate_id}/brief", response_model=CandidateBrief)
+async def candidate_brief(
+    candidate_id: int,
+    refresh: bool = False,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """AI summary + interview questions aimed at the candidate's skill gaps. Generated on first
+    request and cached, so the team only pays for briefs someone opens. ?refresh=true regenerates."""
+    cand = _get_candidate(db, candidate_id)
+    if cand.ai_summary and cand.ai_questions and not refresh:
+        return CandidateBrief(summary=cand.ai_summary, questions=cand.ai_questions)
+    if not settings.gemini_api_key:
+        raise HTTPException(status_code=503, detail="AI briefs need GEMINI_API_KEY to be set on the server")
+    if cand.parse_status != "done":
+        raise HTTPException(status_code=409, detail="This resume hasn't been read yet")
+
+    required = list(cand.job.required_skills or [])
+    have = set(canonical_skills(cand.skills))
+    missing = [s for s in canonical_skills(required) if s not in have]
+    try:
+        brief = await run_in_threadpool(
+            generate_brief, cand.job.title, required, missing, cand.years_experience, cand.resume_text
+        )
+    except Exception:
+        # Nothing to fall back to here (a made-up brief would be worse than none); the rest of the
+        # workflow is unaffected, so just say so and let them retry.
+        raise HTTPException(status_code=502, detail="The AI brief couldn't be generated right now. Try again.")
+
+    cand.ai_summary, cand.ai_questions = brief.summary, brief.questions
+    db.commit()
+    db.refresh(cand)
+    await events.publish(cand.job_id, _event("candidate_updated", cand, user))
+    return brief
+
+
+@router.post("/candidates/{candidate_id}/rescore", response_model=CandidateOut)
+async def rescore(
+    candidate_id: int, db: Session = Depends(get_db), user: User = Depends(require_role("admin", "recruiter"))
+):
+    """Retry the AI fit score after it failed (Gemini down, quota hit) so the candidate is ranked
+    with everyone else instead of by keyword score."""
+    cand = _get_candidate(db, candidate_id)
+    if not settings.gemini_api_key:
+        raise HTTPException(status_code=503, detail="AI scoring needs GEMINI_API_KEY to be set on the server")
+    if cand.parse_status != "done" or not cand.resume_text:
+        raise HTTPException(status_code=409, detail="This resume hasn't been read yet")
+    score, matches = await run_in_threadpool(semantic_match, cand.resume_text, cand.skills, cand.job.required_skills)
+    if score is None:
+        raise HTTPException(status_code=502, detail="AI scoring is still unavailable. Try again in a few minutes.")
+    cand.semantic_score, cand.semantic_matches = score, matches
+    db.commit()
+    db.refresh(cand)
+    await events.publish(cand.job_id, _event("candidate_updated", cand, user))
+    return cand

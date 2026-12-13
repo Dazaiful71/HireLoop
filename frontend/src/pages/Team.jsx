@@ -50,7 +50,7 @@ export default function Team() {
       <div className="page-head">
         <h1>Team</h1>
       </div>
-      <form className="card form-grid" onSubmit={invite}>
+      <form className="card form-grid invite-form" onSubmit={invite}>
         <label>
           Name
           <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} required />
@@ -72,12 +72,17 @@ export default function Team() {
         <label>
           Role
           <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value })}>
-            <option value="recruiter">recruiter: manage jobs and candidates</option>
-            <option value="interviewer">interviewer: view and give feedback</option>
-            <option value="admin">admin: everything + team</option>
+            <option value="recruiter">Recruiter</option>
+            <option value="interviewer">Interviewer</option>
+            <option value="admin">Admin</option>
           </select>
+          <small>
+            {{ recruiter: "Manages jobs and candidates.", interviewer: "Sees candidates and leaves feedback.", admin: "Everything, plus the team." }[form.role]}
+          </small>
         </label>
-        <button className="wide">Add teammate</button>
+        <div className="wide form-actions">
+          <button>Add teammate</button>
+        </div>
         {msg && <div className="ok wide">{msg}</div>}
         {error && <div className="error wide">{error}</div>}
       </form>

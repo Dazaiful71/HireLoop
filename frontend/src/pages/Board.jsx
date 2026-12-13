@@ -1,11 +1,84 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api, REJECTION_REASONS } from "../api";
+import { api, applyLink, REJECTION_REASONS } from "../api";
 import { useAuth } from "../App";
 import { useBoardSocket } from "../useBoardSocket";
 import CandidatePanel from "../components/CandidatePanel";
+import ImportModal from "../components/ImportModal";
+import RequirementsFields, { fromRequirements, summarize, toRequirements } from "../components/RequirementsFields";
 
 export const STAGES = ["applied", "screening", "interview", "offer", "hired", "rejected"];
+// Names the server uses for events that no team member triggered (see backend/app/ingest.py, tasks.py).
+const PARSER = "HireLoop parser";
+const EMAIL_INTAKE = "Email intake";
+const APPLY_PAGE = "Apply page";
+// Short card labels for alerts from backend/app/alerts.py; the full message is the tooltip.
+const ALERT_LABEL = {
+  cgpa_mismatch: "CGPA mismatch",
+  graduation_year_mismatch: "Grad year mismatch",
+  instructions_in_resume: "Hidden instructions",
+  resume_download_failed: "Resume link failed",
+  no_resume: "No resume",
+  ai_fit_unavailable: "AI fit failed",
+};
+
+const SOURCE_BADGE = { email: "via email", portal: "applied online", import: "imported" };
+
+/** Same order as rank_key in backend/app/routers/candidates.py, so live updates land in the right place:
+ *  scored cards first, then ones whose AI fit failed (retry pending), then ones still being read;
+ *  within a group, best fit first. */
+function rankKey(c) {
+  const group =
+    c.parse_status !== "done" ? 2 : (c.alerts || []).some((a) => a.code === "ai_fit_unavailable") ? 1 : 0;
+  return [group, -(c.fit_score ?? c.match_score), -c.match_score, new Date(c.created_at).getTime()];
+}
+function byRank(a, b) {
+  const ka = rankKey(a);
+  const kb = rankKey(b);
+  for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+  return 0;
+}
+
+const resumes = (n) => (n === 1 ? "1 resume is" : `${n} resumes are`);
+
+function minutesSince(iso) {
+  return (Date.now() - new Date(iso).getTime()) / 60000;
+}
+
+const ELIGIBILITY = {
+  eligible: { label: "Eligible", cls: "elig-ok" },
+  needs_review: { label: "Check eligibility", cls: "elig-review" },
+  not_eligible: { label: "Not eligible", cls: "elig-no" },
+};
+
+function EligibilityBadge({ c }) {
+  const e = c.eligibility;
+  if (!e || e.status === "none" || c.parse_status !== "done") return null;
+  const { label, cls } = ELIGIBILITY[e.status];
+  const why = e.checks
+    .filter((x) => x.result !== "pass")
+    .map((x) => `${x.requirement}: ${x.detail}`)
+    .join("\n");
+  return (
+    <span className={`badge ${cls}`} title={why || "Meets every requirement"}>
+      {label}
+    </span>
+  );
+}
+
+function CardStatus({ c, stuckAfter }) {
+  if (c.parse_status === "pending")
+    return stuckAfter && minutesSince(c.created_at) > stuckAfter ? (
+      <div className="small stuck" title="Is the background worker running? See the banner at the top.">
+        Still waiting for a worker…
+      </div>
+    ) : (
+      <div className="muted small">Reading resume…</div>
+    );
+  if (c.parse_status === "failed")
+    return <div className="small parse-failed">Couldn't read this resume: {c.parse_error}</div>;
+  return <div className="muted small">{c.email || "no email found"}</div>;
+}
 
 export default function Board() {
   const { jobId } = useParams();
@@ -19,13 +92,35 @@ export default function Board() {
   const [rejecting, setRejecting] = useState(null); // candidate waiting for a rejection reason
   const [reason, setReason] = useState(REJECTION_REASONS[0]);
   const [panelVersion, setPanelVersion] = useState(0);
+  const [filter, setFilter] = useState("all"); // eligibility filter
+  const [editingReqs, setEditingReqs] = useState(null); // requirements form while editing
+  const [editingJob, setEditingJob] = useState(null); // apply-page details while editing
+  const [importing, setImporting] = useState(false);
+  const [health, setHealth] = useState(null);
+  const [, setTick] = useState(0); // re-render each minute so "still waiting" notices appear on time
   const fileInput = useRef();
+  const selectedRef = useRef(null);
+  selectedRef.current = selected;
   const canEdit = user.role !== "interviewer";
 
-  useEffect(() => {
+  const reload = useCallback(() => {
     api.job(jobId).then(setJob).catch((e) => setError(e.message));
     api.candidates(jobId).then(setCandidates).catch((e) => setError(e.message));
   }, [jobId]);
+  useEffect(() => {
+    reload();
+  }, [reload]);
+
+  // Uploads wait in the queue if no worker is running; check so we can say so instead of spinning forever.
+  useEffect(() => {
+    const check = () => api.health().then(setHealth).catch(() => {});
+    check();
+    const timer = setInterval(() => {
+      check();
+      setTick((t) => t + 1);
+    }, 60000);
+    return () => clearInterval(timer);
+  }, []);
 
   const flash = (msg) => {
     setToast(msg);
@@ -44,20 +139,41 @@ export default function Board() {
   const onEvent = useCallback(
     (event) => {
       if (event.candidate) upsert(event.candidate);
-      if (event.type === "candidate_deleted") setCandidates((l) => l.filter((c) => c.id !== event.candidate_id));
+      // Keep an open panel current, e.g. when parsing finishes or someone generates the AI brief.
+      if (event.candidate && event.candidate.id === selectedRef.current) setPanelVersion((v) => v + 1);
+      if (event.type === "candidate_deleted" || event.type === "upload_rejected")
+        setCandidates((l) => l.filter((c) => c.id !== event.candidate_id));
+      if (event.type === "upload_rejected") {
+        // Found to be a duplicate only after background parsing, so the upload itself succeeded.
+        setError((prev) => [prev, event.detail].filter(Boolean).join("\n"));
+        return;
+      }
+      if (event.type === "job_updated") api.job(jobId).then(setJob).catch(() => {});
+      if (event.type === "requirements_changed") {
+        reload(); // every card's eligibility may have changed
+        setPanelVersion((v) => v + 1);
+      }
+      if (event.by === PARSER) return; // a card filling in after parsing is visible on its own
       if (event.by && event.by !== user.name) {
         const name = event.candidate?.name || "a candidate";
         const text = {
-          candidate_added: `${event.by} added ${name}`,
+          candidate_added:
+            event.by === EMAIL_INTAKE
+              ? "New application by email"
+              : event.by === APPLY_PAGE
+                ? `${name} applied online`
+                : `${event.by} added ${name}`,
           candidate_moved: `${event.by} moved ${name} to ${event.candidate?.stage}`,
           candidate_updated: `${event.by} edited ${name}`,
           feedback_added: `${event.by} left feedback`,
           candidate_deleted: `${event.by} removed a candidate`,
+          requirements_changed: `${event.by} changed the requirements`,
+          job_updated: `${event.by} edited the job`,
         }[event.type];
         if (text) flash(text);
       }
     },
-    [user.name],
+    [user.name, reload, jobId],
   );
   const { status, viewers } = useBoardSocket(jobId, onEvent);
 
@@ -95,7 +211,56 @@ export default function Board() {
     setPanelVersion((v) => v + 1);
   };
 
+  const saveRequirements = async (e) => {
+    e.preventDefault();
+    try {
+      setJob(await api.setRequirements(jobId, toRequirements(editingReqs)));
+      setEditingReqs(null);
+      setCandidates(await api.candidates(jobId));
+      setPanelVersion((v) => v + 1);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const saveJob = async (e) => {
+    e.preventDefault();
+    try {
+      setJob(await api.updateJob(jobId, editingJob));
+      setEditingJob(null);
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const toggleAccepting = async () => {
+    try {
+      setJob(await api.updateJob(jobId, { accepting_applications: !job.accepting_applications }));
+    } catch (err) {
+      setError(err.message);
+    }
+  };
+
+  const copyApplyLink = () =>
+    navigator.clipboard
+      ?.writeText(applyLink(jobId))
+      .then(() => flash("Apply link copied"))
+      .catch(() => flash(applyLink(jobId)));
+
   if (!job) return <div className="muted">{error || "Loading…"}</div>;
+
+  const hasRequirements = summarize(job.requirements).length > 0;
+  const shown = candidates
+    .filter((c) => {
+      if (filter === "all") return true;
+      if (filter === "attention") return (c.alerts || []).length > 0;
+      return !hasRequirements || c.eligibility?.status === filter;
+    })
+    .sort(byRank);
+  const stuckAfter = health?.background_parsing ? health.worker_stuck_minutes : null;
+  const pendingCount = candidates.filter((c) => c.parse_status === "pending").length;
+  const noWorker = health?.queue && (health.queue.error || health.queue.workers === 0);
+  const attentionCount = candidates.filter((c) => (c.alerts || []).length > 0).length;
 
   return (
     <section>
@@ -110,7 +275,13 @@ export default function Board() {
           </div>
         </div>
         {canEdit && job.status === "open" && (
-          <div>
+          <div className="head-actions">
+            <button className="ghost" onClick={copyApplyLink} disabled={!job.accepting_applications}>
+              Copy apply link
+            </button>
+            <button className="ghost" onClick={() => setImporting(true)}>
+              Import sheet
+            </button>
             <input
               ref={fileInput}
               type="file"
@@ -129,11 +300,81 @@ export default function Board() {
         )}
       </div>
 
+      {canEdit && job.status === "open" && (
+        <div className="apply-bar">
+          <label className="switch">
+            <input type="checkbox" checked={job.accepting_applications} onChange={toggleAccepting} />
+            <span>{job.accepting_applications ? "Apply page is open" : "Apply page is closed"}</span>
+          </label>
+          {job.accepting_applications && (
+            <a className="muted small" href={applyLink(jobId)} target="_blank" rel="noreferrer">
+              {applyLink(jobId)}
+            </a>
+          )}
+          <button
+            className="ghost small inline"
+            onClick={() =>
+              setEditingJob({
+                title: job.title,
+                department: job.department,
+                location: job.location,
+                description: job.description || "",
+              })
+            }
+          >
+            Edit job details
+          </button>
+        </div>
+      )}
+
+      {noWorker && pendingCount > 0 && (
+        <div className="notice banner">
+          {health.queue.error
+            ? `The queue is unreachable (${health.queue.error}), so ${pendingCount === 1 ? "1 resume" : `${pendingCount} resumes`} can't be read yet.`
+            : `No background worker is running, so ${resumes(pendingCount)} waiting to be read. Start one with: rq worker parsing`}
+        </div>
+      )}
+
+      <div className="requirements-bar">
+        {hasRequirements ? (
+          <>
+            <span className="muted small">Requirements:</span>
+            {summarize(job.requirements).map((r) => (
+              <span key={r} className="chip">
+                {r}
+              </span>
+            ))}
+            <select className="filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+              <option value="all">All candidates</option>
+              <option value="eligible">Eligible</option>
+              <option value="needs_review">Check eligibility</option>
+              <option value="not_eligible">Not eligible</option>
+              <option value="attention">Needs a look ({attentionCount})</option>
+            </select>
+          </>
+        ) : (
+          <>
+            <span className="muted small">No eligibility requirements.</span>
+            {attentionCount > 0 && (
+              <select className="filter" value={filter} onChange={(e) => setFilter(e.target.value)}>
+                <option value="all">All candidates</option>
+                <option value="attention">Needs a look ({attentionCount})</option>
+              </select>
+            )}
+          </>
+        )}
+        {canEdit && (
+          <button className="ghost small inline" onClick={() => setEditingReqs(fromRequirements(job.requirements))}>
+            {hasRequirements ? "Edit requirements" : "Add requirements"}
+          </button>
+        )}
+      </div>
+
       {error && <div className="error multiline">{error}</div>}
 
       <div className="board">
         {STAGES.map((stage) => {
-          const items = candidates.filter((c) => c.stage === stage);
+          const items = shown.filter((c) => c.stage === stage);
           return (
             <div
               key={stage}
@@ -158,9 +399,37 @@ export default function Board() {
                 >
                   <div className="cand-top">
                     <strong>{c.name}</strong>
-                    <span className={`score s${Math.floor(c.match_score / 34)}`}>{c.match_score}%</span>
+                    {c.parse_status === "pending" ? (
+                      <span className="score pending">…</span>
+                    ) : (
+                      <span
+                        className={`score s${Math.floor(c.fit_score / 34)} ${c.fit_source === "ai" ? "ai-ranked" : ""}`}
+                        title={
+                          c.fit_source === "ai"
+                            ? `AI fit: required skills the resume describes, in any words (keyword match ${c.match_score}%)`
+                            : "Keyword match: required skills listed by name"
+                        }
+                      >
+                        {c.fit_source === "ai" ? "AI " : ""}
+                        {c.fit_score}%
+                      </span>
+                    )}
                   </div>
-                  <div className="muted small">{c.email || "no email found"}</div>
+                  {c.parse_status === "done" && (
+                    <div className={`fit-bar ${c.fit_source}`} aria-hidden="true">
+                      <span style={{ width: `${c.fit_score}%` }} />
+                    </div>
+                  )}
+                  <CardStatus c={c} stuckAfter={stuckAfter} />
+                  <div className="badges">
+                    <EligibilityBadge c={c} />
+                    {SOURCE_BADGE[c.source] && <span className="badge source">{SOURCE_BADGE[c.source]}</span>}
+                    {(c.alerts || []).map((a) => (
+                      <span key={a.code} className="badge alert" title={a.message}>
+                        ⚠ {ALERT_LABEL[a.code] || a.code}
+                      </span>
+                    ))}
+                  </div>
                   {c.interviewers.length > 0 && (
                     <div className="muted small">
                       Interviewers: {c.interviewers.map((u) => u.name).join(", ")}
@@ -226,6 +495,68 @@ export default function Board() {
             <div className="row">
               <button>Reject</button>
               <button type="button" className="ghost" onClick={() => setRejecting(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {importing && <ImportModal jobId={jobId} onClose={() => setImporting(false)} onImported={reload} />}
+      {editingJob && (
+        <div className="modal-backdrop" onClick={() => setEditingJob(null)}>
+          <form className="card modal wide-modal" onClick={(e) => e.stopPropagation()} onSubmit={saveJob}>
+            <h2>Job details</h2>
+            <small className="muted">Shown to candidates on the apply page.</small>
+            <label>
+              Title
+              <input value={editingJob.title} onChange={(e) => setEditingJob({ ...editingJob, title: e.target.value })} required />
+            </label>
+            <div className="form-grid">
+              <label>
+                Department
+                <input
+                  value={editingJob.department}
+                  onChange={(e) => setEditingJob({ ...editingJob, department: e.target.value })}
+                />
+              </label>
+              <label>
+                Location
+                <input
+                  value={editingJob.location}
+                  onChange={(e) => setEditingJob({ ...editingJob, location: e.target.value })}
+                />
+              </label>
+            </div>
+            <label>
+              Description
+              <textarea
+                rows={7}
+                maxLength={5000}
+                value={editingJob.description}
+                onChange={(e) => setEditingJob({ ...editingJob, description: e.target.value })}
+              />
+            </label>
+            <div className="row">
+              <button>Save</button>
+              <button type="button" className="ghost" onClick={() => setEditingJob(null)}>
+                Cancel
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+      {editingReqs && (
+        <div className="modal-backdrop" onClick={() => setEditingReqs(null)}>
+          <form className="card modal" onClick={(e) => e.stopPropagation()} onSubmit={saveRequirements}>
+            <h2>Eligibility requirements</h2>
+            <small className="muted">
+              Candidates who clearly miss one are flagged "Not eligible"; missing information shows as "Check
+              eligibility". Nobody is rejected automatically. Leave a field empty for no requirement.
+            </small>
+            <RequirementsFields value={editingReqs} onChange={setEditingReqs} />
+            <div className="row">
+              <button>Save</button>
+              <button type="button" className="ghost" onClick={() => setEditingReqs(null)}>
                 Cancel
               </button>
             </div>
