@@ -139,7 +139,8 @@ def _guess_name(lines: list[str]) -> str:
 
 def parse_with_rules(text: str) -> ParsedResume:
     lowered = text.lower()
-    email = EMAIL_RE.search(text)
+    # OCR often puts a space around the @ ("kabir.singh @outlook.com").
+    email = EMAIL_RE.search(re.sub(r"(?<=[\w.])[ \t]?@[ \t]?(?=[\w-])", "@", text))
     phone = None
     for match in PHONE_RE.finditer(text):
         line_start = text.rfind("\n", 0, match.start()) + 1

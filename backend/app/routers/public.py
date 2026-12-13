@@ -147,11 +147,19 @@ async def apply(
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ):
+    # Students on campus Wi-Fi share one public address, so the per-address limit is generous (it
+    # only stops scripted floods); the per-email limit below stops one person spamming the form.
     enforce(
         f"apply-ip:{client_ip(request)}",
-        limit=5,
+        limit=settings.apply_limit_per_ip,
         window=600,
         message="Too many applications from this connection. Please try again in a few minutes.",
+    )
+    enforce(
+        f"apply-email:{email.strip().lower()}",
+        limit=5,
+        window=3600,
+        message="Too many attempts with this email. Please try again later.",
     )
     job = db.get(Job, job_id)
     if not job:

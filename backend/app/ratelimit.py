@@ -59,7 +59,16 @@ def enforce(key: str, limit: int, window: int, message: str = "Too many attempts
 
 
 def client_ip(request: Request) -> str:
-    # Behind Nginx/Render, uvicorn's --proxy-headers puts the real client address here.
+    """The visitor's address, for rate limits.
+
+    Behind Nginx or Render every request arrives from the proxy, so request.client is the proxy and
+    all visitors would share one limit. Each proxy appends the address it saw to X-Forwarded-For, so
+    we take the entry added by our own proxy, counted from the right (TRUSTED_PROXY_HOPS, default 1).
+    The leftmost entries are whatever the visitor sent and can be faked, so they're never used."""
+    hops = settings.trusted_proxy_hops
+    forwarded = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
+    if hops > 0 and len(forwarded) >= hops:
+        return forwarded[-hops]
     return request.client.host if request.client else "unknown"
 
 

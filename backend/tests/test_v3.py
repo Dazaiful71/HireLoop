@@ -166,11 +166,25 @@ def test_typed_cgpa_that_disagrees_with_the_resume_is_flagged(client, admin, por
     assert check["result"] == "unknown" and cand["eligibility"]["status"] == "needs_review"
 
 
-def test_apply_is_rate_limited(client, admin, portal_job, pdf_text):
-    for i in range(5):
+def test_apply_is_rate_limited_per_address(client, admin, portal_job, pdf_text, monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "apply_limit_per_ip", 3)
+    for i in range(3):
         apply(client, portal_job["id"], email=f"person{i}@example.com", phone="")
     resp = apply(client, portal_job["id"], email="person9@example.com", phone="")
     assert resp.status_code == 429 and int(resp.headers["retry-after"]) > 0
+
+
+def test_a_campus_sharing_one_address_can_still_apply(client, admin, portal_job, pdf_text):
+    """Many students behind one campus address: the default limit must not block a busy drive."""
+    codes = [apply(client, portal_job["id"], email=f"student{i}@college.edu", phone="").status_code for i in range(12)]
+    assert codes == [201] * 12
+
+
+def test_one_email_cannot_spam_the_form(client, admin, portal_job, pdf_text):
+    codes = [apply(client, portal_job["id"], email="same@example.com", phone="").status_code for _ in range(6)]
+    assert codes[-1] == 429  # the first goes in, the next few replace it, then the limit stops it
 
 
 # --- typed details in eligibility (unit) ---------------------------------------------------
@@ -488,3 +502,38 @@ def test_download_follows_drive_redirects_only(monkeypatch):
     )
     with pytest.raises(downloads.DownloadError, match="isn't a public file"):
         downloads.download_resume("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOp/view")
+
+
+# Found by the end-to-end run with realistic resumes (e2e/make_resumes.py).
+def test_graduation_year_on_the_line_after_the_degree():
+    from app.parsing.academics import extract_graduation_year as grad
+
+    assert grad("B.Tech Computer Engineering, SPIT Mumbai\n2023 - 2027 | CGPA: 8.42/10") == 2027
+    assert grad("B.Tech Electronics, DJ Sanghvi College\n2027 batch, CGPA 6.8") == 2027
+    assert grad("Year of passing: 2026") == 2026
+    # A work line under the degree is still not a graduation year.
+    assert grad("B.Tech, SPIT\nBackend Intern, Finlytics 2025 - 2026") is None
+    assert grad("Software Intern, Acme\n2024 - 2025") is None
+
+
+def test_email_with_ocr_space_around_the_at_sign():
+    from app.parsing.parser import parse_with_rules
+
+    r = parse_with_rules("Kabir Singh\nkabir.singh @outlook.com | +91-99300-12345\nSKILLS\nPython")
+    assert r.email == "kabir.singh@outlook.com"
+
+
+def test_rate_limit_uses_the_address_our_proxy_saw():
+    """Behind Nginx every request comes from the proxy. Two candidates must not share one limit,
+    and a faked X-Forwarded-For entry must not dodge it."""
+    from starlette.requests import Request as StarletteRequest
+
+    from app.ratelimit import client_ip
+
+    def req(xff):
+        headers = [(b"x-forwarded-for", xff.encode())] if xff else []
+        return StarletteRequest({"type": "http", "headers": headers, "client": ("172.18.0.5", 5000)})
+
+    assert client_ip(req("203.0.113.7")) == "203.0.113.7"
+    assert client_ip(req("1.2.3.4, 203.0.113.7")) == "203.0.113.7"  # left entry was sent by the visitor
+    assert client_ip(req("")) == "172.18.0.5"

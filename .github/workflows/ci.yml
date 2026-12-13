@@ -44,3 +44,36 @@ jobs:
       - run: docker build -t hireloop-backend ./backend
       - run: docker build -t hireloop-frontend ./frontend
       - run: docker build -t hireloop-app .  # single-image deploy (render.yaml)
+
+  # The whole app as it really runs: Nginx + API + RQ worker (with OCR) + Postgres + Redis, then a
+  # scripted run through the API and a real browser, using realistic resumes (e2e/make_resumes.py).
+  e2e:
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Test tools and resumes
+        run: |
+          pip install requests==2.32.3 websockets==13.1 reportlab==4.2.5 pypdfium2==4.30.0 pillow==11.0.0 playwright==1.49.1
+          python -m playwright install --with-deps chromium
+          python e2e/make_resumes.py e2e/out
+      - name: Start the stack
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          printf 'POSTGRES_PASSWORD=e2e-pass\nJWT_SECRET=e2e-secret-%s\nGEMINI_API_KEY=%s\n' "$RANDOM$RANDOM" "$GEMINI_API_KEY" > .env
+          docker compose up -d --build
+      - run: python e2e/run_api.py http://localhost:8080 e2e/out
+      - run: python e2e/run_ui.py http://localhost:8080 e2e/out
+        if: always()
+      - name: Logs
+        if: failure()
+        run: docker compose logs --tail=200 backend worker frontend
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots
+          path: e2e/out/screens

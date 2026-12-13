@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     # A card still "Reading resume..." after this long most likely means no worker is running.
     worker_stuck_minutes: int = 5
+    # How many proxies (Nginx, Render) sit in front of the API; used to find the visitor's address.
+    trusted_proxy_hops: int = 1
+    # Applications per visitor address per 10 minutes. Generous: a whole campus can share one address.
+    apply_limit_per_ip: int = 60
 
     # Optional: folder holding the built React app. Set in the single-image deploy (Dockerfile at
     # the repo root) so one service serves both the API and the frontend.
