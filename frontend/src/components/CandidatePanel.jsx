@@ -2,6 +2,23 @@ import { useEffect, useState } from "react";
 import { api, openResume } from "../api";
 
 const STAGES = ["applied", "screening", "interview", "offer", "hired", "rejected"];
+const SOURCE_TEXT = { email: "applied by email", portal: "applied online", import: "imported from a sheet" };
+
+/** Shows what the candidate typed next to what the resume says, so a mismatch is visible at a glance. */
+function Typed({ typed, parsed, label }) {
+  if (typed == null) return (
+    <div>
+      <b>{parsed ?? "?"}</b> {label}
+    </div>
+  );
+  const differs = parsed != null && Number(parsed) !== Number(typed);
+  return (
+    <div title={`Typed by the candidate${parsed != null ? `; resume says ${parsed}` : "; not found on the resume"}`}>
+      <b className={differs ? "mismatch" : ""}>{typed}</b> {label}
+      <span className="typed-note">{differs ? ` (resume: ${parsed})` : " (typed)"}</span>
+    </div>
+  );
+}
 
 export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onClose, onChange, onDeleted, onMove }) {
   const [cand, setCand] = useState(null);
@@ -12,6 +29,7 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
   const [team, setTeam] = useState([]);
   const [briefLoading, setBriefLoading] = useState(false);
   const [briefError, setBriefError] = useState("");
+  const [rescoring, setRescoring] = useState(false);
 
   const load = () => api.candidate(id).then(setCand).catch((e) => setError(e.message));
   useEffect(() => {
@@ -74,6 +92,19 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
       setBriefError(err.message);
     } finally {
       setBriefLoading(false);
+    }
+  };
+
+  const rescore = async () => {
+    setRescoring(true);
+    setError("");
+    try {
+      onChange(await api.rescore(id));
+      load();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setRescoring(false);
     }
   };
 
@@ -150,8 +181,23 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
           {cand.parse_status === "failed" && <div className="error">Couldn't read this resume: {cand.parse_error}</div>}
           <div className="muted">
             {cand.email || "no email"} · {cand.phone || "no phone"}
-            {cand.source === "email" && " · applied by email"}
+            {SOURCE_TEXT[cand.source] && ` · ${SOURCE_TEXT[cand.source]}`}
           </div>
+          {cand.reference && <div className="muted small">Ref. {cand.reference}</div>}
+          {cand.alerts?.length > 0 && (
+            <div className="alerts">
+              {cand.alerts.map((a) => (
+                <div key={a.code} className="alert-row">
+                  <span>⚠ {a.message}</span>
+                  {a.code === "ai_fit_unavailable" && canEdit && (
+                    <button className="ghost small inline" onClick={rescore} disabled={rescoring}>
+                      {rescoring ? "Scoring…" : "Retry AI scoring"}
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="facts">
             <div title="Required skills listed by name">
               <b>{cand.match_score}%</b> match
@@ -164,12 +210,8 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
             <div>
               <b>{cand.years_experience ?? "?"}</b> yrs exp.
             </div>
-            <div>
-              <b>{cand.cgpa ?? "?"}</b> CGPA
-            </div>
-            <div>
-              <b>{cand.graduation_year ?? "?"}</b> grad.
-            </div>
+            <Typed typed={cand.typed_cgpa} parsed={cand.cgpa} label="CGPA" />
+            <Typed typed={cand.typed_graduation_year} parsed={cand.graduation_year} label="grad." />
             <div>
               parsed by <b>{cand.parsed_by === "llm" ? "AI" : "rules"}</b>
             </div>
@@ -202,6 +244,9 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
             ))}
           </div>
           {missing.length > 0 && <div className="muted small">Missing: {missing.join(", ")}</div>}
+          {cand.typed_must_haves?.length > 0 && (
+            <div className="muted small">Candidate ticked: {cand.typed_must_haves.join(", ")}</div>
+          )}
           {cand.semantic_matches && cand.semantic_matches.length > 0 && (
             <details className="evidence">
               <summary>Why this AI fit score?</summary>

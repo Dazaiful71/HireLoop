@@ -8,7 +8,7 @@ export default function Jobs() {
   const { user } = useAuth();
   const [jobs, setJobs] = useState([]);
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ title: "", department: "", location: "", skills: "" });
+  const [form, setForm] = useState({ title: "", department: "", location: "", skills: "", description: "", accepting: true });
   const [reqs, setReqs] = useState(EMPTY_REQUIREMENTS);
   const [error, setError] = useState("");
 
@@ -25,10 +25,12 @@ export default function Jobs() {
         title: form.title,
         department: form.department,
         location: form.location,
+        description: form.description,
+        accepting_applications: form.accepting,
         required_skills: form.skills.split(",").map((s) => s.trim()).filter(Boolean),
         requirements: toRequirements(reqs),
       });
-      setForm({ title: "", department: "", location: "", skills: "" });
+      setForm({ title: "", department: "", location: "", skills: "", description: "", accepting: true });
       setReqs(EMPTY_REQUIREMENTS);
       setShowForm(false);
       load();
@@ -68,10 +70,27 @@ export default function Jobs() {
               onChange={(e) => setForm({ ...form, skills: e.target.value })}
             />
           </label>
+          <label className="wide">
+            Description <small>(shown to candidates on the apply page)</small>
+            <textarea
+              rows={4}
+              maxLength={5000}
+              value={form.description}
+              onChange={(e) => setForm({ ...form, description: e.target.value })}
+            />
+          </label>
           <div className="wide section-label">
             Eligibility requirements <small>(optional: candidates who miss one are flagged, never auto-rejected)</small>
           </div>
           <RequirementsFields value={reqs} onChange={setReqs} />
+          <label className="wide check">
+            <input
+              type="checkbox"
+              checked={form.accepting}
+              onChange={(e) => setForm({ ...form, accepting: e.target.checked })}
+            />
+            Open a public apply page for this job
+          </label>
           <button className="wide">Create job</button>
         </form>
       )}
@@ -96,7 +115,9 @@ export default function Jobs() {
             )}
             <div className="job-foot">
               <span>{j.candidate_count} candidates</span>
-              <span className={`status ${j.status}`}>{j.status}</span>
+              <span className={`status ${j.status}`}>
+                {j.status === "open" && j.accepting_applications ? "accepting" : j.status}
+              </span>
             </div>
           </Link>
         ))}
