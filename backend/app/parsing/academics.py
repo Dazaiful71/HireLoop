@@ -14,7 +14,7 @@ CGPA_RE = re.compile(
 )
 EDUCATION_WORDS = re.compile(
     r"\b(b\.?\s?tech|b\.?\s?e\b|m\.?\s?tech|b\.?\s?sc|m\.?\s?sc|bca|mca|bachelor|master|degree|"
-    r"university|institute|college|graduat\w*|class of|batch|expected)\b",
+    r"university|institute|college|graduat\w*|class of|batch|expected|year of passing|pass(?:ing)?[- ]?out)\b",
     re.I,
 )
 YEAR_RANGE_RE = re.compile(r"\b((?:19|20)\d{2})\s*[-–—to]+\s*((?:19|20)\d{2})\b")
