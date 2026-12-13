@@ -178,7 +178,10 @@ def test_apply_is_rate_limited_per_address(client, admin, portal_job, pdf_text, 
 
 def test_a_campus_sharing_one_address_can_still_apply(client, admin, portal_job, pdf_text):
     """Many students behind one campus address: the default limit must not block a busy drive."""
-    codes = [apply(client, portal_job["id"], email=f"student{i}@college.edu", phone="").status_code for i in range(12)]
+    codes = []
+    for i in range(12):  # twelve different students, each with their own resume
+        pdf_text["text"] = f"Student {i}\nstudent{i}@college.edu\n+91 90000 {i:05d}\nB.Tech, SPIT (2023 - 2027)"
+        codes.append(apply(client, portal_job["id"], email=f"student{i}@college.edu", phone="").status_code)
     assert codes == [201] * 12
 
 
