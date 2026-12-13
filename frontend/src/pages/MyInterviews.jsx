@@ -29,7 +29,7 @@ export default function MyInterviews() {
               <div className="muted small">{job_title}</div>
               <div className="job-foot">
                 <span className="status">{c.stage}</span>
-                <span>{c.match_score}% match</span>
+                <span>{c.fit_source === "ai" ? `AI fit ${c.fit_score}%` : `${c.fit_score}% match`}</span>
               </div>
             </Link>
           ))}

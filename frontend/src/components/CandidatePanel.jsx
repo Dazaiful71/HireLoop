@@ -277,7 +277,7 @@ export default function CandidatePanel({ id, version, job, canEdit, isAdmin, onC
           )}
 
           {canEdit && (
-            <div className="row">
+            <div className="row panel-actions">
               <select value={cand.stage} onChange={(e) => onMove(cand, e.target.value).then(load)}>
                 {STAGES.map((s) => (
                   <option key={s}>{s}</option>
