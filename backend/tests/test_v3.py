@@ -540,3 +540,8 @@ def test_rate_limit_uses_the_address_our_proxy_saw():
     assert client_ip(req("203.0.113.7")) == "203.0.113.7"
     assert client_ip(req("1.2.3.4, 203.0.113.7")) == "203.0.113.7"  # left entry was sent by the visitor
     assert client_ip(req("")) == "172.18.0.5"
+
+
+def test_health_shows_the_callers_address_for_proxy_checks(client):
+    body = client.get("/api/health", headers={"X-Forwarded-For": "203.0.113.9"}).json()
+    assert body["your_address"] == "203.0.113.9"

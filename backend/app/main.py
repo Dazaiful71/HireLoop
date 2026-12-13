@@ -5,12 +5,13 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, status
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
 from . import events
 from .config import settings
+from .ratelimit import client_ip
 from .db import Base, SessionLocal, engine, upgrade_schema
 from .models import Job
 from .realtime import hub
@@ -70,9 +71,12 @@ def _queue_status() -> dict:
 
 
 @app.get("/api/health")
-def health():
+def health(request: Request):
     info = {
         "status": "ok",
+        # The caller's own address as the rate limiter sees it. After deploying behind a new proxy,
+        # check this shows your real IP; if it shows the proxy's, adjust TRUSTED_PROXY_HOPS.
+        "your_address": client_ip(request),
         "llm_parsing": bool(settings.gemini_api_key),
         "background_parsing": bool(settings.redis_url),
         "email_intake": bool(settings.mailgun_signing_key),
