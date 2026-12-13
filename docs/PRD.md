@@ -116,7 +116,20 @@ Every stage change is stored as an event, so funnel and time-in-stage metrics ar
 | R17 | Eligibility requirements | Job can set min CGPA (10-point), min years, graduation years, must-have items; each candidate shows pass / fail / unknown per rule with the evidence; board filter by eligibility; missing information is "unknown", never "fail"; no automatic rejection; editing rules or a candidate's values updates every card |
 | R16 | Measured parsing quality | Field-level accuracy report; CI fails if the rule-based parser regresses |
 
-## 9. What's next
+## 9. v3 requirements
+
+| # | Requirement | Acceptance criteria |
+| --- | --- | --- |
+| R18 | Candidates apply themselves | Public page per job; typed name, email, CGPA, year, must-haves + PDF; consent required; reference number and private status link; duplicate email refused, or replaces the resume if nobody has reviewed it; page can be closed per job |
+| R19 | Warn, don't block | Applicants see which requirements their answers miss before and after submitting, and can still apply |
+| R20 | Typed values with a check | Eligibility uses typed values first; a different value on the resume shows a mismatch alert and makes the rule "unknown" |
+| R21 | Import a Google Form sheet | CSV preview before import (ready / duplicate / skipped with reason); column mapping; Drive links downloaded safely; optional ZIP matched by email or name |
+| R22 | Scanned PDFs | A PDF without text is read with OCR |
+| R23 | Rank by AI fit | Sort by AI fit, falling back to keyword score; a failed AI call is labelled, ranked separately and can be retried; threshold chosen with a precision/recall report |
+| R24 | Stuck queue is visible | Board warns when no worker is running; old pending cards say so |
+| R25 | Security hardening | httpOnly cookie + CSRF header; login and apply rate limits; WebSocket origin check, no token in URL; unique (job, email); hidden-instruction flag; Drive allowlist |
+
+## 10. What's next
 
 1. Deploy the hosted demo (render.yaml) and run a pilot with a college placement cell.
 2. Track the success metrics above for two hiring rounds; run the `--llm` accuracy comparison on

@@ -29,6 +29,8 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       MAILGUN_SIGNING_KEY: ${MAILGUN_SIGNING_KEY:-}
       CORS_ORIGINS: http://localhost:8080
+      # The session cookie is Secure; browsers allow that on localhost. Set false to use a LAN IP over HTTP.
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
     volumes:
       - uploads:/data/uploads
     depends_on:
