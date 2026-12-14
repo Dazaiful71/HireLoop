@@ -5,6 +5,7 @@ this process's memory, which is enough for one server. Used for login attempts a
 apply/status pages, which anyone on the internet can reach.
 """
 
+import ipaddress
 import threading
 import time
 
@@ -58,17 +59,39 @@ def enforce(key: str, limit: int, window: int, message: str = "Too many attempts
         raise HTTPException(status_code=429, detail=message, headers={"Retry-After": str(retry_after)})
 
 
+# Addresses that belong to our own hosting (proxies, load balancers, Docker networks), never a visitor.
+_INTERNAL = [
+    ipaddress.ip_network(n)
+    for n in (
+        "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "169.254.0.0/16", "100.64.0.0/10",
+        "::1/128", "fc00::/7", "fe80::/10",
+    )
+]
+
+
+def _internal(addr: str) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return True  # garbage is never trusted as a visitor address
+    return any(ip in net for net in _INTERNAL)
+
+
 def client_ip(request: Request) -> str:
     """The visitor's address, for rate limits.
 
-    Behind Nginx or Render every request arrives from the proxy, so request.client is the proxy and
-    all visitors would share one limit. Each proxy appends the address it saw to X-Forwarded-For, so
-    we take the entry added by our own proxy, counted from the right (TRUSTED_PROXY_HOPS, default 1).
-    The leftmost entries are whatever the visitor sent and can be faked, so they're never used."""
-    hops = settings.trusted_proxy_hops
+    Behind Nginx or Render every request arrives from a proxy, so request.client is the proxy and
+    all visitors would share one limit. Each proxy appends the address it saw to X-Forwarded-For.
+    Reading from the right, we skip our own hosting's internal addresses (Render adds a 10.x hop,
+    Docker a 172.x one); the first public address is the visitor as our outermost proxy saw them.
+    Entries further left were sent by the visitor and can be faked, so they're never used.
+    If the whole chain is internal (a LAN install), the address our proxy saw is used."""
     forwarded = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
-    if hops > 0 and len(forwarded) >= hops:
-        return forwarded[-hops]
+    for addr in reversed(forwarded):
+        if not _internal(addr):
+            return addr
+    if forwarded:
+        return forwarded[-1]
     return request.client.host if request.client else "unknown"
 
 

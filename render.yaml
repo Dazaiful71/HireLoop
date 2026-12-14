@@ -23,9 +23,6 @@ services:
         generateValue: true
       - key: RUN_WORKER
         value: "1"
-      # Proxies in front of the app; check /api/health shows your real IP as "your_address".
-      - key: TRUSTED_PROXY_HOPS
-        value: "1"
       - key: GEMINI_API_KEY
         sync: false
       - key: MAILGUN_SIGNING_KEY

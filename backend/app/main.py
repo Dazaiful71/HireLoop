@@ -75,8 +75,9 @@ def health(request: Request):
     info = {
         "status": "ok",
         # The caller's own address as the rate limiter sees it. After deploying behind a new proxy,
-        # check this shows your real IP; if it shows the proxy's, adjust TRUSTED_PROXY_HOPS.
+        # check this shows your real public IP, not an internal 10.x/172.x one.
         "your_address": client_ip(request),
+        "forwarded_for": request.headers.get("x-forwarded-for", ""),
         "llm_parsing": bool(settings.gemini_api_key),
         "background_parsing": bool(settings.redis_url),
         "email_intake": bool(settings.mailgun_signing_key),
