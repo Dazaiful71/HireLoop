@@ -541,6 +541,9 @@ def test_rate_limit_uses_the_address_our_proxy_saw():
     assert client_ip(req("1.2.3.4, 203.0.113.7")) == "203.0.113.7"  # left entry was sent by the visitor
     # Render adds its own internal hop after the visitor's address: skip it.
     assert client_ip(req("1.2.3.4, 203.0.113.7, 10.25.32.5")) == "203.0.113.7"
+    # Render's real chain: visitor, Cloudflare edge, Render internal (seen on the live site).
+    assert client_ip(req("153.61.208.210, 172.71.151.134, 10.25.131.4")) == "153.61.208.210"
+    assert client_ip(req("6.6.6.6, 153.61.208.210, 172.71.151.134, 10.25.131.4")) == "153.61.208.210"  # fake on the left
     assert client_ip(req("not-an-ip, 10.0.0.9")) == "10.0.0.9"  # all internal (LAN install)
     assert client_ip(req("")) == "172.18.0.5"
 
