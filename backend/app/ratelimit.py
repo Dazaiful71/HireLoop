@@ -69,12 +69,26 @@ _INTERNAL = [
 ]
 
 
+# Cloudflare's published edge ranges (cloudflare.com/ips). Render sits behind Cloudflare, so the
+# address chain is "visitor, Cloudflare edge, Render internal"; skipping both leaves the visitor.
+_CLOUDFLARE = [
+    ipaddress.ip_network(n)
+    for n in (
+        "173.245.48.0/20", "103.21.244.0/22", "103.22.200.0/22", "103.31.4.0/22", "141.101.64.0/18",
+        "108.162.192.0/18", "190.93.240.0/20", "188.114.96.0/20", "197.234.240.0/22", "198.41.128.0/17",
+        "162.158.0.0/15", "104.16.0.0/13", "104.24.0.0/14", "172.64.0.0/13", "131.0.72.0/22",
+        "2400:cb00::/32", "2606:4700::/32", "2803:f800::/32", "2405:b500::/32", "2405:8100::/32",
+        "2a06:98c0::/29", "2c0f:f248::/32",
+    )
+]
+
+
 def _internal(addr: str) -> bool:
     try:
         ip = ipaddress.ip_address(addr)
     except ValueError:
         return True  # garbage is never trusted as a visitor address
-    return any(ip in net for net in _INTERNAL)
+    return any(ip in net for net in _INTERNAL) or any(ip in net for net in _CLOUDFLARE)
 
 
 def client_ip(request: Request) -> str:
@@ -82,8 +96,9 @@ def client_ip(request: Request) -> str:
 
     Behind Nginx or Render every request arrives from a proxy, so request.client is the proxy and
     all visitors would share one limit. Each proxy appends the address it saw to X-Forwarded-For.
-    Reading from the right, we skip our own hosting's internal addresses (Render adds a 10.x hop,
-    Docker a 172.x one); the first public address is the visitor as our outermost proxy saw them.
+    Reading from the right, we skip our own hosting's addresses (Render adds a 10.x hop behind a
+    Cloudflare edge, Docker a 172.x one); the first other address is the visitor as our outermost
+    proxy saw them.
     Entries further left were sent by the visitor and can be faked, so they're never used.
     If the whole chain is internal (a LAN install), the address our proxy saw is used."""
     forwarded = [h.strip() for h in request.headers.get("x-forwarded-for", "").split(",") if h.strip()]
