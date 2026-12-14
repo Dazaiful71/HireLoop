@@ -401,3 +401,32 @@ button.submit { padding: 12px; font-size: 1rem; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Public demo: welcome screen and the bar inside the app. */
+.demo-welcome { width: min(920px, 100%); display: flex; flex-direction: column; gap: 14px; padding: 10px 0; }
+.demo-title { font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.08; letter-spacing: -0.035em; margin: 10px 0 0; max-width: 22ch; }
+.demo-lede { max-width: 60ch; font-size: 1.02rem; }
+.demo-roles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 8px 0 4px; }
+.demo-role {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left;
+  background: var(--card); color: var(--ink); border: 1px solid var(--line); border-top: 4px solid var(--teal);
+  border-radius: var(--radius); padding: 16px; font-weight: 400; cursor: pointer;
+  transition: transform 0.12s, box-shadow 0.12s;
+}
+.demo-role:hover { background: var(--card); border-color: var(--ink-soft); border-top-color: var(--teal); transform: translateY(-2px); box-shadow: 0 12px 24px -18px rgba(18, 48, 47, 0.5); }
+.demo-role.candidate { border-top-color: var(--ai); }
+.demo-role-title { font-weight: 800; font-size: 1.1rem; }
+.demo-role-who { color: var(--muted); font-size: 0.82rem; }
+.demo-role-does { color: var(--ink-soft); font-size: 0.88rem; margin-top: 4px; }
+.demo-welcome p a { color: var(--teal); font-weight: 600; }
+a.demo-role { text-decoration: none; }
+
+.demo-bar {
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px 16px; align-items: center;
+  padding: 8px 28px; background: var(--signal-soft); color: #6b4705; font-size: 0.86rem; border-bottom: 1px solid #f1dcae;
+}
+.demo-bar-actions { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.demo-bar a, .link-button { color: #6b4705; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+button.link-button { background: none; border: 0; padding: 0; font-size: inherit; cursor: pointer; }
+button.link-button:hover { background: none; color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .demo-role:hover { transform: none; } }

@@ -9,7 +9,7 @@ from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconn
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
-from . import events
+from . import demo, events
 from .config import settings
 from .ratelimit import client_ip
 from .db import Base, SessionLocal, engine, upgrade_schema
@@ -26,6 +26,8 @@ async def lifespan(_app: FastAPI):
     # With Redis, board events come through pub/sub (from other API instances and the parsing
     # worker), so each instance listens and forwards them to its own WebSocket viewers.
     listener = asyncio.create_task(events.listen_forever()) if settings.redis_url else None
+    if settings.demo_mode:
+        demo.start_background_resets()
     yield
     if listener:
         listener.cancel()

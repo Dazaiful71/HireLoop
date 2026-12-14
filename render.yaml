@@ -23,6 +23,10 @@ services:
         generateValue: true
       - key: RUN_WORKER
         value: "1"
+      # Public demo: one-click demo accounts and sample data that is WIPED and re-created daily.
+      # Remove this line (or set it to "false") for a real workspace.
+      - key: DEMO_MODE
+        value: "true"
       - key: GEMINI_API_KEY
         sync: false
       - key: MAILGUN_SIGNING_KEY

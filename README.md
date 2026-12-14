@@ -6,6 +6,13 @@ A lightweight recruitment pipeline for small teams. Drop in resumes, get structu
 profiles automatically, and move people through a hiring board that updates live for everyone
 on the team.
 
+### ▶ Try it: **[hireloop-5ky9.onrender.com](https://hireloop-5ky9.onrender.com)**
+
+No sign-up: pick **Recruiter**, **Interviewer**, **Admin** or **Candidate** on the first screen.
+Follow the **[guided tour](docs/DEMO_GUIDE.md)** to see every feature in order, with sample resumes
+and a sample Google Form sheet to upload. The demo resets daily. It runs on a free server, so the
+first visit can take about a minute to wake up.
+
 **Product spec:** the problem, users, user journeys, requirements with acceptance criteria,
 success metrics and competitor comparison are in [docs/PRD.md](docs/PRD.md).
 **Diagrams:** what runs where, how a resume reaches the board, the worker, live updates, sign-in
@@ -241,6 +248,21 @@ and builds all Docker images on every push.
   and tells the board (`upload_rejected`), instead of silently keeping both.
 - **Parsing cards could hang forever** if Redis was down when queueing. The card now says the queue
   is unavailable, and a crash inside the worker marks the card failed instead of "Reading resume…".
+
+## Demo mode
+
+`DEMO_MODE=true` turns a deployment into a public demo (the live link above runs this way):
+
+- The first screen offers one-click sign-in as a demo admin, recruiter or interviewer, plus a link
+  to the candidate apply page. Open sign-up is disabled.
+- Sample jobs and candidates are created through the real parsing and scoring code, with interview
+  feedback and a few weeks of stage history so the analytics have something to show
+  (`backend/app/demo.py`).
+- **Everything is wiped and re-created once the data is a day old**, so whatever visitors change
+  fixes itself. Never turn this on for a real workspace.
+- The demo accounts can't be edited or deactivated, and each visitor gets a small hourly allowance
+  of the actions that call the AI (uploads, imports, briefs, rescoring) so one person can't use up
+  the free quota.
 
 ## Code map
 

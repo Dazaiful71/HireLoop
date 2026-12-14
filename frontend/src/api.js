@@ -60,6 +60,8 @@ export const api = {
     request("/auth/login", { method: "POST", raw: new URLSearchParams({ username: email, password }), quiet: true }),
   logout: () => request("/auth/logout", { method: "POST", quiet: true }),
   me: () => request("/auth/me", { quiet: true }),
+  demoInfo: () => request("/demo", { quiet: true }),
+  demoLogin: (role) => request("/auth/demo", { method: "POST", body: { role }, quiet: true }),
   health: () => request("/health", { quiet: true }),
   users: () => request("/users"),
   inviteUser: (body) => request("/users", { method: "POST", body }),
@@ -137,3 +139,5 @@ export function boardSocketUrl(jobId) {
 /** Public links a recruiter shares. */
 export const applyLink = (jobId) => `${window.location.origin}/apply/${jobId}`;
 export const statusLink = (token) => `${window.location.origin}/status/${token}`;
+
+export const DEMO_GUIDE_URL = "https://github.com/Dazaiful71/HireLoop/blob/main/docs/DEMO_GUIDE.md";

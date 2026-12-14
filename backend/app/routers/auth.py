@@ -3,10 +3,12 @@ from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from .. import demo
+from ..config import settings
 from ..db import get_db
-from ..models import User
+from ..models import Job, User
 from .. import events
-from ..schemas import Token, UserBrief, UserCreate, UserOut, UserUpdate
+from ..schemas import DemoLogin, Token, UserBrief, UserCreate, UserOut, UserUpdate
 from ..ratelimit import client_ip, enforce
 from ..security import (
     clear_session_cookie,
@@ -34,6 +36,8 @@ def _create_user(db: Session, data: UserCreate, role: str) -> User:
 @router.post("/auth/register", response_model=UserOut, status_code=201)
 def register_first_admin(data: UserCreate, db: Session = Depends(get_db)):
     """Open sign-up only works once: the first account becomes the workspace admin."""
+    if settings.demo_mode:
+        raise HTTPException(status_code=403, detail="This is a demo workspace. Use the demo buttons to sign in.")
     if db.scalar(select(func.count(User.id))):
         raise HTTPException(status_code=403, detail="Sign-up is closed. Ask your admin to invite you.")
     return _create_user(db, data, role="admin")
@@ -57,6 +61,36 @@ def login(
     token = create_token(user)
     set_session_cookie(response, token)
     # The token is also returned for API clients; the browser app ignores it and relies on the cookie.
+    return Token(access_token=token)
+
+
+@router.get("/demo")
+def demo_info(db: Session = Depends(get_db)):
+    """What the login page needs to show the demo buttons and the candidate link."""
+    if not settings.demo_mode:
+        return {"enabled": False}
+    job = db.scalar(select(Job).where(Job.accepting_applications.is_(True), Job.status == "open").order_by(Job.id))
+    return {
+        "enabled": True,
+        "roles": {role: name for role, (name, _email) in demo.ACCOUNTS.items()},
+        "apply_job_id": job.id if job else None,
+        "sample_status_token": demo.SAMPLE_STATUS_TOKEN,
+    }
+
+
+@router.post("/auth/demo", response_model=Token)
+def demo_login(data: DemoLogin, request: Request, response: Response, db: Session = Depends(get_db)):
+    """One-click sign-in to a demo account. Only exists in demo mode."""
+    if not settings.demo_mode:
+        raise HTTPException(status_code=404, detail="Not found")
+    enforce(f"demo-login:{client_ip(request)}", limit=40, window=600, message="Too many demo sign-ins. Try again in a few minutes.")
+    if data.role not in demo.ACCOUNTS:
+        raise HTTPException(status_code=422, detail="Pick admin, recruiter or interviewer")
+    user = db.scalar(select(User).where(User.email == demo.ACCOUNTS[data.role][1]))
+    if user is None:
+        raise HTTPException(status_code=503, detail="The demo is being reset. Try again in a minute.")
+    token = create_token(user)
+    set_session_cookie(response, token)
     return Token(access_token=token)
 
 
@@ -100,6 +134,8 @@ async def update_user(
     target = db.get(User, user_id)
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
+    if settings.demo_mode and demo.is_demo_account(target):
+        raise HTTPException(status_code=403, detail="The demo accounts can't be changed. Invite a new teammate to try this.")
     changes = data.model_dump(exclude_unset=True, exclude_none=True)
     if target.id == admin.id and changes:
         # Also guarantees the workspace always keeps at least one active admin (the one making the change).
