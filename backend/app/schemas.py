@@ -237,3 +237,7 @@ class StageMove(BaseModel):
         else:
             self.reason = None
         return self
+
+
+class DemoLogin(BaseModel):
+    role: str

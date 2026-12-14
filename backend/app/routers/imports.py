@@ -19,7 +19,7 @@ import re
 import zipfile
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel, EmailStr, TypeAdapter, ValidationError
 from sqlalchemy.orm import Session
 
@@ -30,6 +30,7 @@ from ..ingest import Applicant, IngestError, find_duplicate, ingest, phone_key
 from ..models import Job, User
 from ..parsing import file_kind
 from ..parsing.extract import ExtractionError
+from ..ratelimit import demo_limit
 from ..security import require_role
 
 router = APIRouter(prefix="/api/jobs", tags=["import"])
@@ -294,12 +295,14 @@ def match_zip_file(row: RowCheck, names: list[str]) -> str | None:
 @router.post("/{job_id}/import", response_model=ImportResult)
 async def run_import(
     job_id: int,
+    request: Request,
     file: UploadFile = File(...),
     mapping: str = Form(...),
     zip: UploadFile | None = File(None),
     db: Session = Depends(get_db),
     user: User = Depends(require_role("admin", "recruiter")),
 ):
+    demo_limit(request, "import", limit=5)
     job = _job(db, job_id)
     headers, body = read_csv(await file.read())
     columns = parse_mapping(mapping, headers)

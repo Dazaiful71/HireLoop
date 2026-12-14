@@ -1,7 +1,7 @@
 import re
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 from sqlalchemy import select
@@ -26,6 +26,7 @@ from ..schemas import (
     MyInterview,
     StageMove,
 )
+from ..ratelimit import demo_limit
 from ..security import get_current_user, require_role
 
 router = APIRouter(prefix="/api", tags=["candidates"])
@@ -75,6 +76,7 @@ def list_candidates(job_id: int, db: Session = Depends(get_db), _: User = Depend
 @router.post("/jobs/{job_id}/candidates", response_model=CandidateOut, status_code=201)
 async def upload_resume(
     job_id: int,
+    request: Request,
     response: Response,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -85,6 +87,7 @@ async def upload_resume(
     job = db.get(Job, job_id)
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
+    demo_limit(request, "upload", limit=15)
     data = await file.read()
     try:
         cand, queued = await ingest(
@@ -254,6 +257,7 @@ async def delete_candidate(
 @router.post("/candidates/{candidate_id}/brief", response_model=CandidateBrief)
 async def candidate_brief(
     candidate_id: int,
+    request: Request,
     refresh: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -267,6 +271,7 @@ async def candidate_brief(
         raise HTTPException(status_code=503, detail="AI briefs need GEMINI_API_KEY to be set on the server")
     if cand.parse_status != "done":
         raise HTTPException(status_code=409, detail="This resume hasn't been read yet")
+    demo_limit(request, "brief", limit=10)
 
     required = list(cand.job.required_skills or [])
     have = set(canonical_skills(cand.skills))
@@ -289,13 +294,17 @@ async def candidate_brief(
 
 @router.post("/candidates/{candidate_id}/rescore", response_model=CandidateOut)
 async def rescore(
-    candidate_id: int, db: Session = Depends(get_db), user: User = Depends(require_role("admin", "recruiter"))
+    candidate_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("admin", "recruiter")),
 ):
     """Retry the AI fit score after it failed (Gemini down, quota hit) so the candidate is ranked
     with everyone else instead of by keyword score."""
     cand = _get_candidate(db, candidate_id)
     if not settings.gemini_api_key:
         raise HTTPException(status_code=503, detail="AI scoring needs GEMINI_API_KEY to be set on the server")
+    demo_limit(request, "rescore", limit=10)
     if cand.parse_status != "done" or not cand.resume_text:
         raise HTTPException(status_code=409, detail="This resume hasn't been read yet")
     score, matches = await run_in_threadpool(semantic_match, cand.resume_text, cand.skills, cand.job.required_skills)

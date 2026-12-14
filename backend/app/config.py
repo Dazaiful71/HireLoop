@@ -34,6 +34,9 @@ class Settings(BaseSettings):
     cookie_secure: bool = True
     # A card still "Reading resume..." after this long most likely means no worker is running.
     worker_stuck_minutes: int = 5
+    # Public demo: one-click demo accounts and sample data that is WIPED and re-created daily.
+    # Only for a throwaway demo deployment, never a real workspace.
+    demo_mode: bool = False
     # Applications per visitor address per 10 minutes. Generous: a whole campus can share one address.
     apply_limit_per_ip: int = 60
 

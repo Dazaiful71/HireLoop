@@ -99,3 +99,15 @@ def reset() -> None:
     """For tests."""
     with _lock:
         _memory.clear()
+
+
+def demo_limit(request: Request, action: str, limit: int, window: int = 3600) -> None:
+    """In the public demo, strangers share one AI quota: cap the actions that call the AI provider
+    (resume uploads, imports, briefs, rescoring) per visitor. Does nothing outside demo mode."""
+    if settings.demo_mode:
+        enforce(
+            f"demo-{action}:{client_ip(request)}",
+            limit=limit,
+            window=window,
+            message="That's the demo's limit for this for now (it keeps the AI free for everyone). Try again later.",
+        )
